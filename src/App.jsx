@@ -1,0 +1,103 @@
+import { courses } from './catalog.js';
+import { contents } from './contents.js';
+
+const href = (file) => './' + file;
+const firstPage = (course) => course.chapters.find(({ file }) => file);
+
+function ChapterList({ course, current }) {
+  return (
+    <ol className="chapters">
+      {course.chapters.map(({ key, file, name }, i) => {
+        const label = <><span className="num">{i + 1}</span><span>{name}</span></>;
+        return (
+          <li key={name}>
+            {file
+              ? <a href={href(file)} aria-current={key === current ? 'page' : undefined}>{label}</a>
+              : <span className="todo">{label}<small>待补</small></span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Topics({ topics }) {
+  return (
+    <section id="notes">
+      <h2>知识点</h2>
+      {topics.map(({ id, title, body }) => (
+        <section className="entry" id={id} key={id}>
+          <h3>{title}</h3>
+          {body}
+        </section>
+      ))}
+    </section>
+  );
+}
+
+function Exercises({ exercises }) {
+  return (
+    <section id="exercises">
+      <h2>例题与案例</h2>
+      {exercises.map(({ id, title, question, solution }) => (
+        <section className="entry" id={id} key={id}>
+          <h3>{title}</h3>
+          {question}
+          <details className="answer">
+            <summary>解答</summary>
+            {solution}
+          </details>
+        </section>
+      ))}
+    </section>
+  );
+}
+
+export function App({ chapter }) {
+  const course = courses.find(({ chapters }) => chapters.some(({ key }) => key === chapter));
+  const written = course.chapters.filter(({ file }) => file);
+  const index = written.findIndex(({ key }) => key === chapter);
+  const previous = written[index - 1];
+  const next = written[index + 1];
+  const content = contents[chapter];
+  if (!content) throw new Error(`章节 ${chapter} 没有在 src/contents.js 登记`);
+  const { topics = [], exercises = [] } = content;
+
+  return (
+    <>
+      <a className="skip" href="#content">跳到正文</a>
+      <header className="topbar">
+        <nav className="courses" aria-label="课程">
+          {courses.filter(firstPage).map((item) => (
+            <a key={item.name} href={href(firstPage(item).file)} aria-current={item === course ? 'true' : undefined}>{item.name}</a>
+          ))}
+        </nav>
+        <nav className="sections" aria-label="本章导航">
+          {topics.length > 0 && <a href="#notes">知识点</a>}
+          {exercises.length > 0 && <a href="#exercises">例题</a>}
+        </nav>
+      </header>
+      <div className="layout">
+        <aside>
+          <nav className="toc-wide" aria-label="章节目录">
+            <p className="toc-title">目录</p>
+            <ChapterList course={course} current={chapter} />
+          </nav>
+          <details className="toc-narrow">
+            <summary>目录</summary>
+            <nav aria-label="章节目录"><ChapterList course={course} current={chapter} /></nav>
+          </details>
+        </aside>
+        <main id="content" tabIndex="-1">
+          <h1>{written[index].name}</h1>
+          {topics.length > 0 && <Topics topics={topics} />}
+          {exercises.length > 0 && <Exercises exercises={exercises} />}
+          <nav className="pager" aria-label="章节切换">
+            {previous && <a rel="prev" href={href(previous.file)}><small>上一章</small>{previous.name}</a>}
+            {next && <a rel="next" href={href(next.file)}><small>下一章</small>{next.name}</a>}
+          </nav>
+        </main>
+      </div>
+    </>
+  );
+}

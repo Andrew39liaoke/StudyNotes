@@ -1,0 +1,120 @@
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfcfb, #151a18);
+  --panel: light-dark(#eff4f1, #1e2623);
+  --text: light-dark(#1d2624, #dfe6e2);
+  --soft: light-dark(#5a6964, #9aaaa3);
+  --line: light-dark(#d5dfda, #33403b);
+  --accent: light-dark(#17604f, #7cc9b2);
+  --bar: 3.5rem;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  line-height: 1.8;
+  color: var(--text);
+  background: var(--bg);
+  scroll-padding-top: calc(var(--bar) + 1rem);
+  -webkit-text-size-adjust: 100%;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main:focus { outline: none; }
+
+.skip { position: fixed; top: -4rem; left: 1rem; z-index: 2; padding: .4rem .8rem; background: var(--bg); }
+.skip:focus { top: .6rem; }
+
+/* 顶栏 */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  height: var(--bar);
+  padding-inline: 1.5rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.topbar nav { display: flex; gap: 1.25rem; white-space: nowrap; }
+.topbar a { color: var(--soft); text-decoration: none; }
+.topbar a:hover { color: var(--accent); }
+.courses { min-width: 0; overflow-x: auto; }
+.courses a[aria-current] { color: var(--text); font-weight: 600; }
+
+/* 左目录、右正文 */
+.layout { display: grid; grid-template-columns: 17rem minmax(0, 1fr); }
+aside { background: var(--panel); border-right: 1px solid var(--line); }
+.toc-wide {
+  position: sticky;
+  top: var(--bar);
+  height: calc(100vh - var(--bar));
+  padding: 1.5rem .75rem;
+  overflow-y: auto;
+}
+.toc-title { margin: 0 0 .5rem; padding-inline: .75rem; color: var(--soft); font-size: .875rem; }
+.toc-narrow { display: none; }
+
+.chapters { margin: 0; padding: 0; list-style: none; }
+.chapters a, .todo {
+  display: flex;
+  gap: .6rem;
+  padding: .45rem .75rem;
+  border-radius: 6px;
+  color: inherit;
+  line-height: 1.5;
+  text-decoration: none;
+}
+.chapters a:hover { color: var(--accent); }
+.chapters a[aria-current] { background: var(--accent); color: var(--bg); }
+.num { min-width: 1.1rem; font-variant-numeric: tabular-nums; opacity: .7; }
+.todo { color: var(--soft); }
+.todo small { margin-left: auto; white-space: nowrap; }
+
+main { width: 100%; max-width: 52rem; padding: 2.5rem clamp(1.25rem, 5vw, 4rem) 4rem; }
+h1, h2, h3 { line-height: 1.35; text-wrap: balance; }
+h1 { margin: 0 0 2rem; font-size: 2rem; }
+h2 { margin: 3rem 0 1rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line); font-size: 1.4rem; }
+h3 { margin: 0 0 .5rem; font-size: 1.125rem; }
+.entry { margin-bottom: 2rem; }
+.entry:target > h3 { color: var(--accent); }
+p, ul, ol, blockquote { margin: 0 0 .9rem; }
+main ul, main ol { padding-left: 1.5rem; }
+blockquote { padding-left: 1rem; border-left: 3px solid var(--line); color: var(--soft); }
+.note, .answer, .tex-block { background: var(--panel); border-radius: 6px; }
+.note { padding: .75rem 1rem; }
+.answer { padding: .5rem 1rem; }
+.answer summary { color: var(--accent); cursor: pointer; }
+.answer[open] summary { margin-bottom: .5rem; }
+.tex-block { margin-bottom: .9rem; padding: .1rem 1rem; overflow-x: auto; }
+
+.table { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .5rem .75rem; border-bottom: 1px solid var(--line); text-align: left; }
+code { font-size: .9em; }
+
+.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 4rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.pager a { text-decoration: none; }
+.pager a[rel="next"] { margin-left: auto; text-align: right; }
+.pager small { display: block; color: var(--soft); }
+
+/* 窄屏：目录收成可展开的菜单 */
+@media (max-width: 52rem) {
+  .layout { display: block; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); }
+  .toc-wide { display: none; }
+  .toc-narrow { display: block; padding: .6rem 1.25rem; }
+  .toc-narrow summary { cursor: pointer; }
+  .toc-narrow .chapters { padding-block: .5rem; }
+  .topbar { padding-inline: 1.25rem; }
+  main { padding-top: 1.75rem; }
+  h1 { font-size: 1.6rem; }
+}
+
+@media print {
+  .topbar, aside, .pager, .skip { display: none; }
+  .layout { display: block; }
+  main { max-width: none; padding: 0; }
+}
