@@ -58,7 +58,7 @@ aside { background: var(--panel); border-right: 1px solid var(--line); }
 .toc-narrow { display: none; }
 
 .chapters { margin: 0; padding: 0; list-style: none; }
-.chapters a, .todo {
+.chapters a, .todo, .group summary {
   display: flex;
   gap: .6rem;
   padding: .45rem .75rem;
@@ -72,8 +72,20 @@ aside { background: var(--panel); border-right: 1px solid var(--line); }
 .num { min-width: 1.1rem; font-variant-numeric: tabular-nums; opacity: .7; }
 .todo { color: var(--soft); }
 .todo small { margin-left: auto; white-space: nowrap; }
+.group summary { cursor: pointer; list-style: none; }
+.group summary::-webkit-details-marker { display: none; }
+.group summary::after { content: "›"; margin-left: auto; color: var(--soft); transition: rotate .15s; }
+.group[open] summary::after { rotate: 90deg; }
+.group .chapters { padding: 0 0 0 1.1rem; }
 
 main { width: 100%; max-width: 52rem; padding: 2.5rem clamp(1.25rem, 5vw, 4rem) 4rem; }
+/* 嵌入的独立网页：占满右侧 */
+main.embed { display: flex; flex-direction: column; max-width: none; height: calc(100vh - var(--bar)); padding: 0; }
+.embed-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .7rem 1.5rem; }
+.embed-head h1 { margin: 0; font-size: 1.125rem; }
+.embed-head a { white-space: nowrap; }
+.embed iframe { flex: 1; width: 100%; border: 0; }
+
 h1, h2, h3 { line-height: 1.35; text-wrap: balance; }
 h1 { margin: 0 0 2rem; font-size: 2rem; }
 h2 { margin: 3rem 0 1rem; padding-bottom: .5rem; border-bottom: 1px solid var(--line); font-size: 1.4rem; }

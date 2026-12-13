@@ -17,4 +17,4 @@
 3. `<章节>.html`：复制一份已有的外壳，改 `<title>` 和 `data-chapter`。
 4. `src/catalog.js`：在对应课程的 `chapters` 里加一条。
 
-章节顺序、编号和上一章/下一章都按 `src/catalog.js` 的顺序生成。只写 `name` 的章节显示为"待补"。新增一门课就在 `courses` 里加一项。
+章节顺序、编号和上一章/下一章都按 `src/catalog.js` 的顺序生成。只写 `name` 的章节显示为"待补"，写 `children` 的是子目录。新增一门课就在 `courses` 里加一项。

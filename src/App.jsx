@@ -1,14 +1,25 @@
-import { courses } from './catalog.js';
+import { courses, pagesOf } from './catalog.js';
 import { contents } from './contents.js';
 
 const href = (file) => './' + file;
-const firstPage = (course) => course.chapters.find(({ file }) => file);
+const firstPage = (course) => pagesOf(course)[0];
 
-function ChapterList({ course, current }) {
+function ChapterItems({ items, current, prefix = '' }) {
   return (
     <ol className="chapters">
-      {course.chapters.map(({ key, file, name }, i) => {
-        const label = <><span className="num">{i + 1}</span><span>{name}</span></>;
+      {items.map(({ key, file, name, children }, i) => {
+        const number = prefix + (i + 1);
+        const label = <><span className="num">{number}</span><span>{name}</span></>;
+        if (children) {
+          return (
+            <li key={name}>
+              <details className="group" open>
+                <summary>{label}</summary>
+                <ChapterItems items={children} current={current} prefix={number + '.'} />
+              </details>
+            </li>
+          );
+        }
         return (
           <li key={name}>
             {file
@@ -54,14 +65,14 @@ function Exercises({ exercises }) {
 }
 
 export function App({ chapter }) {
-  const course = courses.find(({ chapters }) => chapters.some(({ key }) => key === chapter));
-  const written = course.chapters.filter(({ file }) => file);
+  const course = courses.find((item) => pagesOf(item).some(({ key }) => key === chapter));
+  const written = pagesOf(course);
   const index = written.findIndex(({ key }) => key === chapter);
   const previous = written[index - 1];
   const next = written[index + 1];
   const content = contents[chapter];
   if (!content) throw new Error(`章节 ${chapter} 没有在 src/contents.js 登记`);
-  const { topics = [], exercises = [] } = content;
+  const { topics = [], exercises = [], embed } = content;
 
   return (
     <>
@@ -81,23 +92,33 @@ export function App({ chapter }) {
         <aside>
           <nav className="toc-wide" aria-label="章节目录">
             <p className="toc-title">目录</p>
-            <ChapterList course={course} current={chapter} />
+            <ChapterItems items={course.chapters} current={chapter} />
           </nav>
           <details className="toc-narrow">
             <summary>目录</summary>
-            <nav aria-label="章节目录"><ChapterList course={course} current={chapter} /></nav>
+            <nav aria-label="章节目录"><ChapterItems items={course.chapters} current={chapter} /></nav>
           </details>
         </aside>
-        <main id="content" tabIndex="-1">
-          <h1>{written[index].name}</h1>
-          {topics.length + exercises.length === 0 && <p className="empty">这一章还没有内容。</p>}
-          {topics.length > 0 && <Topics topics={topics} />}
-          {exercises.length > 0 && <Exercises exercises={exercises} />}
-          {(previous || next) && <nav className="pager" aria-label="章节切换">
-            {previous && <a rel="prev" href={href(previous.file)}><small>上一章</small>{previous.name}</a>}
-            {next && <a rel="next" href={href(next.file)}><small>下一章</small>{next.name}</a>}
-          </nav>}
-        </main>
+        {embed ? (
+          <main id="content" className="embed" tabIndex="-1">
+            <div className="embed-head">
+              <h1>{written[index].name}</h1>
+              <a href={embed} target="_blank" rel="noopener">单独打开</a>
+            </div>
+            <iframe src={embed} title={written[index].name} />
+          </main>
+        ) : (
+          <main id="content" tabIndex="-1">
+            <h1>{written[index].name}</h1>
+            {topics.length + exercises.length === 0 && <p className="empty">这一章还没有内容。</p>}
+            {topics.length > 0 && <Topics topics={topics} />}
+            {exercises.length > 0 && <Exercises exercises={exercises} />}
+            {(previous || next) && <nav className="pager" aria-label="章节切换">
+              {previous && <a rel="prev" href={href(previous.file)}><small>上一章</small>{previous.name}</a>}
+              {next && <a rel="next" href={href(next.file)}><small>下一章</small>{next.name}</a>}
+            </nav>}
+          </main>
+        )}
       </div>
     </>
   );
