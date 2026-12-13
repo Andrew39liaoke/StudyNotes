@@ -6,11 +6,15 @@
 //           name 目录里显示的标题
 export const courses = [
   {
-    name: '工程伦理',
+    name: 'SLAM',
     chapters: [
-      { key: 'ethics-format', file: 'index.html', name: '示例：页面格式' },
-      { key: 'ethics-formula', file: 'ethics-formula.html', name: '示例：公式与表格' },
-      { name: '示例：还没写的章节' },
+      { key: 'slam-overview', file: 'index.html', name: '概述' },
+    ],
+  },
+  {
+    name: 'Agent',
+    chapters: [
+      { key: 'agent-overview', file: 'agent-overview.html', name: '概述' },
     ],
   },
 ];

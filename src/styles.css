@@ -81,6 +81,7 @@ h3 { margin: 0 0 .5rem; font-size: 1.125rem; }
 .entry { margin-bottom: 2rem; }
 .entry:target > h3 { color: var(--accent); }
 p, ul, ol, blockquote { margin: 0 0 .9rem; }
+.empty { color: var(--soft); }
 main ul, main ol { padding-left: 1.5rem; }
 blockquote { padding-left: 1rem; border-left: 3px solid var(--line); color: var(--soft); }
 .note, .answer, .tex-block { background: var(--panel); border-radius: 6px; }

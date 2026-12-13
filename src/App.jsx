@@ -90,12 +90,13 @@ export function App({ chapter }) {
         </aside>
         <main id="content" tabIndex="-1">
           <h1>{written[index].name}</h1>
+          {topics.length + exercises.length === 0 && <p className="empty">这一章还没有内容。</p>}
           {topics.length > 0 && <Topics topics={topics} />}
           {exercises.length > 0 && <Exercises exercises={exercises} />}
-          <nav className="pager" aria-label="章节切换">
+          {(previous || next) && <nav className="pager" aria-label="章节切换">
             {previous && <a rel="prev" href={href(previous.file)}><small>上一章</small>{previous.name}</a>}
             {next && <a rel="next" href={href(next.file)}><small>下一章</small>{next.name}</a>}
-          </nav>
+          </nav>}
         </main>
       </div>
     </>

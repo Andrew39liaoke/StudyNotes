@@ -12,7 +12,7 @@
 
 ## 新增一章
 
-1. `src/notes/<课程>/<章节>.jsx`：写内容，格式参考 `src/notes/ethics/format.jsx`。
+1. `src/notes/<课程>/<章节>.jsx`：写内容，格式见[规范文档](笔记网站搭建规范.md)。
 2. `src/contents.js`：登记这份内容。
 3. `<章节>.html`：复制一份已有的外壳，改 `<title>` 和 `data-chapter`。
 4. `src/catalog.js`：在对应课程的 `chapters` 里加一条。
