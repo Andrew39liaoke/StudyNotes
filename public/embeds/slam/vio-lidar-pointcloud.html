@@ -1,0 +1,2365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>点云生成与位姿补偿原理 · 视觉惯性里程计 + 激光雷达全图解</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #fbfcfb;
+      --card: #f2f6f4;
+      --surface: #ffffff;
+      --border: #d5dfda;
+      --card-border: #e0e8e4;
+      --fg: #1d2624;
+      --muted: #5a6964;
+      --primary: #17604f;
+      --primary-fg: #ffffff;
+      --chart-1: #2563eb;
+      --chart-2: #0d9488;
+      --chart-3: #d97706;
+      --chart-4: #9333ea;
+      --success: #15803d;
+      --warning: #d97706;
+      --error: #dc2626;
+      --code-fg: #134e4a;
+      --grid-line: rgba(29, 38, 36, 0.06);
+      --header-bg: rgba(251, 252, 251, 0.92);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #151a18;
+        --card: #1e2623;
+        --surface: #18201d;
+        --border: #33403b;
+        --card-border: #2a3531;
+        --fg: #dfe6e2;
+        --muted: #9aaaa3;
+        --primary: #7cc9b2;
+        --primary-fg: #0d1f1a;
+        --chart-1: #60a5fa;
+        --chart-2: #2dd4bf;
+        --chart-3: #fbbf24;
+        --chart-4: #c084fc;
+        --success: #4ade80;
+        --warning: #fbbf24;
+        --error: #f87171;
+        --code-fg: #99f6e4;
+        --grid-line: rgba(223, 230, 226, 0.06);
+        --header-bg: rgba(21, 26, 24, 0.92);
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #151a18;
+      --card: #1e2623;
+      --surface: #18201d;
+      --border: #33403b;
+      --card-border: #2a3531;
+      --fg: #dfe6e2;
+      --muted: #9aaaa3;
+      --primary: #7cc9b2;
+      --primary-fg: #0d1f1a;
+      --chart-1: #60a5fa;
+      --chart-2: #2dd4bf;
+      --chart-3: #fbbf24;
+      --chart-4: #c084fc;
+      --success: #4ade80;
+      --warning: #fbbf24;
+      --error: #f87171;
+      --code-fg: #99f6e4;
+      --grid-line: rgba(223, 230, 226, 0.06);
+      --header-bg: rgba(21, 26, 24, 0.92);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      font-size: 14px;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶栏 */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      border-bottom: 1px solid var(--border);
+      background: var(--header-bg);
+      backdrop-filter: blur(8px);
+    }
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 700;
+      font-size: 13px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-title { font-weight: 700; font-size: 14px; line-height: 1.25; }
+    .brand-sub { font-size: 12px; color: var(--muted); }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav-pill, .theme-btn {
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      text-decoration: none;
+      cursor: pointer;
+      font-family: inherit;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .nav-pill:hover, .theme-btn:hover { border-color: var(--primary); }
+    .nav-pill.accent {
+      border-color: var(--primary);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .nav-pill.primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+      font-weight: 600;
+    }
+
+    /* 主容器 */
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px 20px 56px;
+      display: flex;
+      flex-direction: column;
+      gap: 44px;
+    }
+    section { scroll-margin-top: 66px; }
+
+    /* 通用排版 */
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary);
+      letter-spacing: 0.04em;
+    }
+    h1 {
+      margin: 12px 0 10px;
+      font-size: clamp(22px, 3vw, 28px);
+      line-height: 1.3;
+      letter-spacing: -0.01em;
+    }
+    h2 {
+      margin: 4px 0 0;
+      font-size: clamp(18px, 2.4vw, 22px);
+      line-height: 1.35;
+    }
+    h3 {
+      margin: 0;
+      font-size: 15px;
+      line-height: 1.4;
+    }
+    p { margin: 0; }
+    .muted { color: var(--muted); }
+    .text-xs { font-size: 12px; }
+    .text-sm { font-size: 13.5px; }
+    .font-bold { font-weight: 700; }
+    .font-semi { font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+    /* 卡片与网格 */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .card-lg { padding: 26px; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 15px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--primary);
+      font-weight: 600;
+    }
+    .badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--primary);
+    }
+    .tag {
+      display: inline-block;
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      white-space: nowrap;
+    }
+
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .sub-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .grid { display: grid; gap: 16px; }
+    .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .grid-12 { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+    .span-4 { grid-column: span 4; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-7 { grid-column: span 7; }
+    .span-8 { grid-column: span 8; }
+
+    .stack { display: flex; flex-direction: column; gap: 14px; }
+    .stack-sm { display: flex; flex-direction: column; gap: 10px; }
+    .stack-xs { display: flex; flex-direction: column; gap: 6px; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+    /* 交互卡片与按钮 */
+    .anchor-card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: var(--surface);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 15px;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+    .anchor-card:hover { border-color: var(--primary); transform: translateY(-1px); }
+
+    .select-btn {
+      width: 100%;
+      text-align: left;
+      font-family: inherit;
+      color: var(--fg);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .select-btn.on-surface { background: var(--surface); }
+    .select-btn:hover { border-color: var(--primary); }
+    .select-btn.active {
+      border: 2px solid var(--primary);
+      padding: 13px;
+    }
+
+    .pill-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      color: var(--fg);
+    }
+    .pill-num.circle { width: 24px; height: 24px; padding: 0; border-radius: 50%; }
+    .select-btn.active .pill-num {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--fg);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .tab-group {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      gap: 2px;
+    }
+    .tab-btn {
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    /* 画布容器与图例 */
+    .canvas-box {
+      position: relative;
+      width: 100%;
+      overflow: hidden;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+      background: var(--surface);
+    }
+    canvas { display: block; width: 100%; }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dash-line { width: 16px; height: 0; border-top: 2px dashed var(--muted); display: inline-block; }
+
+    /* 表格、滑块、进度条、公式盒 */
+    .svg-box {
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+      background: var(--surface);
+      padding: 12px;
+      overflow-x: auto;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td {
+      text-align: left;
+      padding: 8px 10px 8px 0;
+      border-bottom: 1px solid var(--card-border);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 600; border-bottom-color: var(--border); }
+
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--primary);
+      cursor: pointer;
+      margin: 2px 0;
+    }
+    .check-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+    }
+    .check-pill input { accent-color: var(--primary); cursor: pointer; }
+
+    .bar-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--card);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.15s ease, background-color 0.15s ease;
+    }
+
+    .metric-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 9px;
+      padding: 10px 12px;
+    }
+    .metric-val { font-size: 16px; font-weight: 700; margin-top: 2px; }
+
+    .formula-box {
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 10px 14px;
+      color: var(--code-fg);
+      font-size: 12.5px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .step-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      border-radius: 9px;
+      border: 1px solid var(--card-border);
+      background: var(--surface);
+      padding: 10px 12px;
+      font-size: 12.5px;
+    }
+    .step-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .alert-box {
+      border-radius: 10px;
+      border: 1px solid var(--warning);
+      background: var(--card);
+      padding: 11px 13px;
+      font-size: 12px;
+    }
+    .hidden { display: none !important; }
+
+    .flow-chip {
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      font-size: 12px;
+    }
+
+    /* 响应式折叠 */
+    @media (max-width: 920px) {
+      .grid-12 { grid-template-columns: 1fr; }
+      .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: auto; }
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-3 { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .grid-4 { grid-template-columns: 1fr; }
+      .container { padding: 16px 12px 44px; gap: 32px; }
+      .card, .card-lg { padding: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 顶部章节速览导航 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-icon">点</span>
+        <div>
+          <div class="brand-title">点云生成与位姿补偿全图解</div>
+          <div class="brand-sub">视觉惯性里程计 + 激光雷达协同原理交互笔记</div>
+        </div>
+      </div>
+      <nav class="nav-links" aria-label="页内目录">
+        <a href="#sec-coords" class="nav-pill">1. 三大坐标系</a>
+        <a href="#sec-frame-window" class="nav-pill accent">阶段2→3与100毫秒帧</a>
+        <a href="#sec-pipeline" class="nav-pill">2. 协同流水线</a>
+        <a href="#sec-sim" class="nav-pill primary">3. 畸变补偿模拟器</a>
+        <a href="#sec-math" class="nav-pill">4. 插值与矩阵变换</a>
+        <a href="#sec-summary" class="nav-pill">5. 避坑清单</a>
+        <button type="button" id="btn-theme" class="theme-btn" title="切换浅色/深色显示">切换主题</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 导语与三大核心结论 -->
+    <section>
+      <div class="card card-lg stack">
+        <div>
+          <span class="badge"><span class="badge-dot"></span>边运动边建图的核心本质：先拉齐时间，再统一空间</span>
+          <h1>视觉惯性里程计 + 激光雷达，究竟是怎么生成不歪斜的三维点云的？</h1>
+          <p class="text-sm muted" style="max-width: 820px;">
+            激光雷达并非像全局快门相机那样“咔嚓”瞬间定格画面，扫完一帧通常需要 <strong style="color: var(--fg);">100 毫秒</strong>。
+            当设备一边移动、一边转弯、一边扫描时，同一帧内的每个激光点其实诞生在不同的空间位置。下面通过 6 个图文模块与 4 个实时物理互动演示，完整讲透点云参考系、阶段衔接、100 毫秒切帧权衡以及逐点位姿补偿的底层机制。
+          </p>
+        </div>
+
+        <div class="grid grid-3">
+          <a href="#sec-coords" class="anchor-card stack-xs">
+            <div class="text-xs font-bold" style="color: var(--chart-1);">问题一 · 坐标相对于什么？</div>
+            <div class="text-sm font-bold">经历三阶段坐标系演变</div>
+            <p class="text-xs muted">单点原始坐标相对于“发光那一微秒的雷达” → 去畸变后统一到“帧尾参考系” → 最终累加到“开机静止的世界坐标系”。</p>
+          </a>
+          <a href="#sec-frame-window" class="anchor-card stack-xs">
+            <div class="text-xs font-bold" style="color: var(--chart-2);">问题二 · 阶段 2→3 与切帧节奏</div>
+            <div class="text-sm font-bold">前端逐帧修直，后端持续累加</div>
+            <p class="text-xs muted">阶段 2 每次按 100 毫秒黄金窗口修直单帧半成品；阶段 3 长期叠加进全局地图，并靠体素降采样去重保轻盈。</p>
+          </a>
+          <a href="#sec-sim" class="anchor-card stack-xs">
+            <div class="text-xs font-bold" style="color: var(--chart-3);">问题三 · 位姿如何补偿？</div>
+            <div class="text-sm font-bold">逐点按时间戳插值纠偏</div>
+            <p class="text-xs muted">读取每个点自带的微秒级时间戳，在高频惯导轨迹上插值查出瞬时位姿，把 100 毫秒内的位移与转角精确扣回。</p>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第一章：三大坐标系演变 -->
+    <section id="sec-coords">
+      <div class="sec-head">
+        <div>
+          <div class="eyebrow">第一章 · 空间参考系</div>
+          <h2>点云的坐标到底相对于什么？三大阶段演变图解</h2>
+        </div>
+        <div class="text-xs muted">点击左侧阶段卡片，同步观察坐标原点与墙面点云形态变化</div>
+      </div>
+
+      <div class="grid grid-12">
+        <div class="span-5 stack-sm">
+          <button type="button" data-stage="0" class="stage-btn select-btn active stack-xs">
+            <div class="between">
+              <span class="pill-num">阶段 1</span>
+              <span class="text-xs muted">原始采集 · 存在畸变</span>
+            </div>
+            <div class="text-sm font-bold">相对于“发光那一微秒”的雷达自身坐标系</div>
+            <p class="text-xs muted">
+              雷达每打出一束激光，只知道此刻测距与水平/垂直角，算出的三维坐标仅以<strong style="color: var(--fg);">那一瞬间的雷达光心</strong>为原点。设备移动时，一帧内成千上万个点其实各有各的原点；若直接硬拼，笔直墙面就会被拉斜。
+            </p>
+          </button>
+
+          <button type="button" data-stage="1" class="stage-btn select-btn stack-xs">
+            <div class="between">
+              <span class="pill-num">阶段 2</span>
+              <span class="text-xs muted">帧内去畸变 · 拉齐时间</span>
+            </div>
+            <div class="text-sm font-bold">相对于“该帧统一参考时刻（帧尾）”的雷达坐标系</div>
+            <p class="text-xs muted">
+              算法选定这一帧的结束时刻作为统一基准，利用视觉惯性里程计提供的运动增量，将这 100 毫秒内陆续打出的所有点全部换算回<strong style="color: var(--fg);">帧尾那一刻的雷达视野</strong>，等效于“静止瞬间拍下”。
+            </p>
+          </button>
+
+          <button type="button" data-stage="2" class="stage-btn select-btn stack-xs">
+            <div class="between">
+              <span class="pill-num">阶段 3</span>
+              <span class="text-xs muted">全局建图 · 统一空间</span>
+            </div>
+            <div class="text-sm font-bold">相对于“固定不动的世界坐标系（地图原点）”</div>
+            <p class="text-xs muted">
+              系统在开机初始化时刻确立一个固定静止的世界原点（并用惯导重力对齐水平面）。把每一帧去畸变后的点云乘以当前世界位姿，持续累加到同一张大地图中，形成完整不重影的三维场景。
+            </p>
+          </button>
+        </div>
+
+        <div class="span-7 card stack-sm" style="justify-content: space-between;">
+          <div class="sub-head">
+            <div>
+              <div id="stage-title" class="text-sm font-bold">阶段 1 示意：每个点都出生在不同的移动原点</div>
+              <div id="stage-subtitle" class="text-xs muted">橙色虚影代表 0→100 毫秒期间雷达经过的不同位置，直接拼在一起导致垂直墙面变斜</div>
+            </div>
+            <span id="stage-badge" class="tag mono">参考系：瞬时移动雷达系</span>
+          </div>
+          <div class="canvas-box">
+            <canvas id="stageCanvas" style="height: 310px;"></canvas>
+          </div>
+          <div class="between text-xs muted">
+            <div class="legend">
+              <span class="legend-item"><span class="dot" style="background: var(--chart-1);"></span>真实静止墙体</span>
+              <span class="legend-item"><span class="dot" style="background: var(--error);"></span>畸变/错位点</span>
+              <span class="legend-item"><span class="dot" style="background: var(--success);"></span>对齐后准确点云</span>
+              <span class="legend-item"><span class="dot" style="background: var(--warning);"></span>参考坐标系原点</span>
+            </div>
+            <span id="stage-note" class="font-semi" style="color: var(--fg);">红色点云因未扣减运动位移，在统一视野下严重倾斜错位</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 核心深挖：阶段 2 与阶段 3 衔接 + 为什么 100 毫秒为一帧 -->
+    <section id="sec-frame-window" class="stack">
+      <div class="sec-head" style="margin-bottom: 0;">
+        <div>
+          <div class="eyebrow">核心深挖 · 阶段 2 → 阶段 3 衔接与切帧周期</div>
+          <h2>阶段 2 和阶段 3 怎么分工？每次只留一帧吗？为何常按 100 毫秒切一帧？</h2>
+        </div>
+      </div>
+
+      <!-- 子模块 A：阶段2→阶段3衔接与体素降采样 -->
+      <div class="card stack">
+        <div class="sub-head">
+          <div>
+            <h3>一、彻底分清：阶段 2 修“单张照片”，阶段 3 拼“全景大图”</h3>
+            <p class="text-xs muted" style="margin-top: 2px;">前端按帧一批批矫正，后端持续累加保存，绝不是每过 100 毫秒就把旧点云全扔掉</p>
+          </div>
+          <span class="tag font-semi" style="color: var(--chart-2);">前端逐帧处理 · 后端长期累积</span>
+        </div>
+
+        <div class="svg-box">
+          <svg viewBox="0 0 860 198" style="width: 100%; min-width: 640px; height: auto; display: block;" aria-label="阶段2单帧去畸变到阶段3长期累加建图流程图">
+            <rect x="10" y="54" width="142" height="90" rx="10" fill="var(--card)" stroke="var(--chart-3)" stroke-width="1.8" />
+            <text x="81" y="76" text-anchor="middle" font-size="12" font-weight="700" fill="var(--chart-3)">原始激光点流</text>
+            <text x="81" y="94" text-anchor="middle" font-size="10.5" fill="var(--muted)">源源不断涌入的</text>
+            <text x="81" y="109" text-anchor="middle" font-size="10.5" fill="var(--muted)">零散微秒时间戳点</text>
+            <rect x="24" y="118" width="114" height="18" rx="4" fill="var(--chart-3)" fill-opacity="0.16" />
+            <text x="81" y="130" text-anchor="middle" font-size="10" font-weight="600" fill="var(--fg)">每 100 毫秒切一刀</text>
+
+            <line x1="152" y1="99" x2="188" y2="99" stroke="var(--warning)" stroke-width="2" />
+            <polygon points="188,94 198,99 188,104" fill="var(--warning)" />
+            <text x="174" y="89" text-anchor="middle" font-size="9.5" fill="var(--muted)">打包1帧</text>
+
+            <rect x="200" y="34" width="194" height="130" rx="12" fill="var(--card)" stroke="var(--primary)" stroke-width="2.2" />
+            <rect x="212" y="44" width="170" height="22" rx="5" fill="var(--primary)" fill-opacity="0.15" />
+            <text x="297" y="59" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--primary)">阶段 2：单帧质检矫正工位</text>
+            <text x="297" y="83" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--fg)">只处理当前新切的这一帧</text>
+            <text x="297" y="100" text-anchor="middle" font-size="10" fill="var(--muted)">把这 100 毫秒内几万个不同微秒</text>
+            <text x="297" y="114" text-anchor="middle" font-size="10" fill="var(--muted)">打出的散点，拉齐到帧尾同一瞬间</text>
+            <rect x="218" y="128" width="158" height="24" rx="6" fill="var(--success)" fill-opacity="0.14" stroke="var(--success)" stroke-width="1" />
+            <text x="297" y="144" text-anchor="middle" font-size="10" font-weight="700" fill="var(--success)">产出：修直的干净单帧（半成品）</text>
+
+            <line x1="394" y1="99" x2="438" y2="99" stroke="var(--success)" stroke-width="2.2" />
+            <polygon points="438,94 448,99 438,104" fill="var(--success)" />
+            <text x="418" y="89" text-anchor="middle" font-size="9.5" fill="var(--muted)">投射世界系</text>
+
+            <rect x="450" y="12" width="398" height="174" rx="12" fill="var(--card)" stroke="var(--chart-2)" stroke-width="2" />
+            <text x="466" y="33" font-size="12" font-weight="700" fill="var(--chart-2)">阶段 3：帧间拼接与长期记忆（第 1 帧 + 第 2 帧 + 第 3 帧 ... 持续累加）</text>
+
+            <rect x="466" y="46" width="366" height="38" rx="7" fill="var(--surface)" stroke="var(--chart-1)" stroke-width="1.2" />
+            <circle cx="482" cy="65" r="6" fill="var(--chart-1)" />
+            <text x="496" y="61" font-size="11" font-weight="700" fill="var(--fg)">去向 ① 局部滑动地图（保留周围 50~100 米）</text>
+            <text x="496" y="76" font-size="9.8" fill="var(--muted)">供下一帧实时做几何配准纠偏，既保证高精度定位又防止算力卡顿</text>
+
+            <rect x="466" y="92" width="366" height="44" rx="7" fill="var(--surface)" stroke="var(--success)" stroke-width="1.4" />
+            <circle cx="482" cy="114" r="6" fill="var(--success)" />
+            <text x="496" y="109" font-size="11" font-weight="700" fill="var(--fg)">去向 ② 全局完整点云地图（长期保存不丢弃）</text>
+            <text x="496" y="125" font-size="9.8" fill="var(--muted)">每 2~5 厘米立方体只留 1 个代表点（体素降采样去重），防内存爆炸</text>
+
+            <rect x="466" y="144" width="366" height="34" rx="7" fill="var(--surface)" stroke="var(--border)" stroke-width="1.2" stroke-dasharray="4,2" />
+            <circle cx="482" cy="161" r="6" fill="var(--warning)" />
+            <text x="496" y="158" font-size="10.8" font-weight="700" fill="var(--fg)">旁路 ③ 近场避障任务（仅看最新 1~2 帧，旧帧即用即弃）</text>
+            <text x="496" y="172" font-size="9.6" fill="var(--muted)">只关心眼前突发障碍物，不需要背负历史整栋楼的地图包袱</text>
+          </svg>
+        </div>
+
+        <div class="grid grid-12">
+          <div class="span-7 panel table-wrap">
+            <div class="text-xs font-bold" style="margin-bottom: 8px;">一张表彻底分清“两种对齐”</div>
+            <table>
+              <thead>
+                <tr>
+                  <th>维度</th>
+                  <th style="color: var(--primary);">阶段 2（帧内去畸变）</th>
+                  <th style="color: var(--success);">阶段 3（帧间建图累加）</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="muted font-semi">对齐对象</td>
+                  <td>同一帧内不同微秒打出的几万个散点</td>
+                  <td>第 1 帧、第 2 帧、第 3 帧……不同历史帧</td>
+                </tr>
+                <tr>
+                  <td class="muted font-semi">时间跨度</td>
+                  <td>极短（单帧 50 ~ 100 毫秒）</td>
+                  <td>长周期（持续几分钟至数小时）</td>
+                </tr>
+                <tr>
+                  <td class="muted font-semi">处理结果</td>
+                  <td>修好单张照片，不歪不斜</td>
+                  <td>把海量照片无缝拼成完整大地图</td>
+                </tr>
+                <tr>
+                  <td class="muted font-semi">是否留存历史</td>
+                  <td>每次只接最新切出的这一帧</td>
+                  <td>持续累加到全局地图仓库中长期保留</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="span-5 panel stack-sm" style="justify-content: space-between;">
+            <div class="stack-xs">
+              <div class="text-xs font-bold">延伸疑问：阶段 3 一直累加，内存不会撑爆吗？</div>
+              <p class="text-xs muted">
+                靠<strong style="color: var(--fg);">体素降采样</strong>：把三维空间划成如 2 厘米见方的小格子，同一小格子里先后重复打中十几次的点，只合并保留 1 个代表点，既去掉冗余又完整保住墙面几何精度。
+              </p>
+            </div>
+            <div class="svg-box" style="background: var(--card); padding: 8px;">
+              <svg viewBox="0 0 340 82" style="width: 100%; height: auto; display: block;" aria-label="体素降采样去重示意图">
+                <rect x="8" y="10" width="118" height="62" rx="6" fill="var(--surface)" stroke="var(--border)" />
+                <line x1="47" y1="10" x2="47" y2="72" stroke="var(--border)" stroke-dasharray="2,2" />
+                <line x1="86" y1="10" x2="86" y2="72" stroke="var(--border)" stroke-dasharray="2,2" />
+                <line x1="8" y1="41" x2="126" y2="41" stroke="var(--border)" stroke-dasharray="2,2" />
+                <g fill="var(--chart-1)" opacity="0.8">
+                  <circle cx="22" cy="24" r="2.5" /><circle cx="28" cy="21" r="2.5" /><circle cx="31" cy="29" r="2.5" /><circle cx="24" cy="31" r="2.5" />
+                  <circle cx="62" cy="25" r="2.5" /><circle cx="68" cy="22" r="2.5" /><circle cx="71" cy="28" r="2.5" /><circle cx="66" cy="32" r="2.5" /><circle cx="59" cy="29" r="2.5" />
+                  <circle cx="101" cy="23" r="2.5" /><circle cx="108" cy="27" r="2.5" /><circle cx="104" cy="30" r="2.5" />
+                  <circle cx="103" cy="52" r="2.5" /><circle cx="108" cy="57" r="2.5" /><circle cx="100" cy="59" r="2.5" />
+                </g>
+                <text x="67" y="80" text-anchor="middle" font-size="9" fill="var(--muted)">多帧重复打中：密密麻麻</text>
+
+                <line x1="136" y1="41" x2="188" y2="41" stroke="var(--success)" stroke-width="2" />
+                <polygon points="188,37 196,41 188,45" fill="var(--success)" />
+                <text x="164" y="34" text-anchor="middle" font-size="9.5" font-weight="700" fill="var(--success)">格子合一</text>
+
+                <rect x="206" y="10" width="118" height="62" rx="6" fill="var(--surface)" stroke="var(--success)" />
+                <line x1="245" y1="10" x2="245" y2="72" stroke="var(--border)" stroke-dasharray="2,2" />
+                <line x1="284" y1="10" x2="284" y2="72" stroke="var(--border)" stroke-dasharray="2,2" />
+                <line x1="206" y1="41" x2="324" y2="41" stroke="var(--border)" stroke-dasharray="2,2" />
+                <g fill="var(--success)">
+                  <circle cx="226" cy="26" r="4" />
+                  <circle cx="265" cy="27" r="4" />
+                  <circle cx="304" cy="26" r="4" />
+                  <circle cx="304" cy="56" r="4" />
+                </g>
+                <text x="265" y="80" text-anchor="middle" font-size="9" fill="var(--success)">体素去重后：均匀又轻量</text>
+              </svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 子模块 B：100毫秒切帧权衡互动实验室 -->
+      <div class="card stack">
+        <div class="sub-head">
+          <div>
+            <h3>二、互动权衡实验：为什么工程上最常把 100 毫秒切成一帧？</h3>
+            <p class="text-xs muted" style="margin-top: 2px;">拖动切帧时长滑块，亲眼感受“切太短凑不出墙”与“切太长又飘又慢又拖影”的四难平衡</p>
+          </div>
+          <div class="row">
+            <button type="button" data-win="10" class="win-preset btn">太短：10毫秒</button>
+            <button type="button" data-win="100" class="win-preset btn active">黄金平衡：100毫秒</button>
+            <button type="button" data-win="500" class="win-preset btn">太长：500毫秒</button>
+          </div>
+        </div>
+
+        <div class="panel stack-xs">
+          <div class="between text-xs">
+            <label for="slider-window" class="font-semi">单帧切分时长（窗口越大，单帧攒的点越多，但延迟和飘移也越大）</label>
+            <span id="win-readout" class="mono font-bold text-sm" style="color: var(--primary);">100 毫秒（相当于每秒 10.0 帧）</span>
+          </div>
+          <input id="slider-window" type="range" min="5" max="1000" step="5" value="100" />
+          <div class="between text-xs muted">
+            <span>5 毫秒（极稀）</span>
+            <span class="font-semi" style="color: var(--success);">50 ~ 100 毫秒（工程黄金区）</span>
+            <span>500 毫秒（迟钝飘移）</span>
+            <span>1000 毫秒（严重滞后）</span>
+          </div>
+        </div>
+
+        <div class="grid grid-12">
+          <div class="span-7 stack-sm" style="justify-content: space-between;">
+            <div class="canvas-box">
+              <canvas id="windowCanvas" style="height: 280px;"></canvas>
+            </div>
+            <div class="between text-xs muted">
+              <div class="legend">
+                <span class="legend-item"><span class="dot" style="background: var(--success);"></span>本帧攒出的墙面点云</span>
+                <span class="legend-item"><span class="dot" style="background: var(--chart-4);"></span>走动行人的叠影拖尾</span>
+              </div>
+              <span id="win-blind-dist" class="mono font-semi" style="color: var(--fg);">车速2米/秒时单帧盲跑：20 厘米</span>
+            </div>
+          </div>
+
+          <div class="span-5 stack-sm" style="justify-content: space-between;">
+            <div class="panel stack-sm text-xs">
+              <div class="font-bold">四项工程指标实时权衡</div>
+
+              <div class="stack-xs">
+                <div class="between">
+                  <span class="muted">① 单帧几何轮廓完整度（配准基础）</span>
+                  <span id="bar-txt-density" class="font-semi" style="color: var(--success);">完整清晰</span>
+                </div>
+                <div class="bar-track"><div id="bar-density" class="bar-fill" style="width: 82%; background: var(--success);"></div></div>
+              </div>
+
+              <div class="stack-xs">
+                <div class="between">
+                  <span class="muted">② 帧内惯导漂移误差（越低越好）</span>
+                  <span id="bar-txt-drift" class="font-semi" style="color: var(--success);">极低（可忽略）</span>
+                </div>
+                <div class="bar-track"><div id="bar-drift" class="bar-fill" style="width: 12%; background: var(--success);"></div></div>
+              </div>
+
+              <div class="stack-xs">
+                <div class="between">
+                  <span class="muted">③ 感知延迟与避障滞后（越低越好）</span>
+                  <span id="bar-txt-latency" class="font-semi" style="color: var(--success);">响应及时</span>
+                </div>
+                <div class="bar-track"><div id="bar-latency" class="bar-fill" style="width: 15%; background: var(--success);"></div></div>
+              </div>
+
+              <div class="stack-xs">
+                <div class="between">
+                  <span class="muted">④ 动态行人拖影长度（越短越好）</span>
+                  <span id="bar-txt-ghost" class="font-semi" style="color: var(--success);">轻微可控</span>
+                </div>
+                <div class="bar-track"><div id="bar-ghost" class="bar-fill" style="width: 18%; background: var(--success);"></div></div>
+              </div>
+            </div>
+
+            <div id="win-verdict" class="panel stack-xs text-xs" style="border-color: var(--success);">
+              <div id="win-verdict-title" class="font-bold" style="color: var(--success);">诊断：100 毫秒落在最经典的工程黄金区！</div>
+              <p id="win-verdict-body" class="muted">
+                50~100 毫秒（每秒 10~20 帧）恰好匹配多数机械雷达旋转一圈或固态雷达扫出清晰轮廓的周期；既凑够了稳固的墙面几何特征，又让惯导在极短时间内近乎零漂移、延迟低、动态残影小。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第二章：硬件前提与协同生成流水线 -->
+    <section id="sec-pipeline" class="stack">
+      <div class="sec-head" style="margin-bottom: 0;">
+        <div>
+          <div class="eyebrow">第二章 · 协同架构</div>
+          <h2>视觉惯性里程计与激光雷达是怎么协作生成点云的？</h2>
+        </div>
+      </div>
+
+      <div class="grid grid-2">
+        <div class="card stack-sm">
+          <div class="between">
+            <h3>前置条件 1：微秒级时间同步（对表）</h3>
+            <span class="tag" style="color: var(--chart-1);">解释“时间戳”的作用</span>
+          </div>
+          <p class="text-xs muted">
+            典型点云数据中之所以必须记录每个点的<strong style="color: var(--fg);">时间戳</strong>，是因为三类传感器采样频率完全不同，必须对齐到同一根主时钟轴上，才能精准查表找出“打这个点时设备走到哪了”。
+          </p>
+          <div class="svg-box">
+            <svg viewBox="0 0 460 132" style="width: 100%; height: auto; display: block;" aria-label="多传感器时间同步示意图">
+              <line x1="78" y1="112" x2="442" y2="112" stroke="var(--fg)" stroke-opacity="0.35" stroke-width="1.5" />
+              <polygon points="442,108 450,112 442,116" fill="var(--fg)" fill-opacity="0.45" />
+              <text x="405" y="127" font-size="10" fill="var(--muted)">统一时间轴</text>
+
+              <text x="6" y="28" font-size="11" font-weight="600" fill="var(--chart-2)">惯性测量单元</text>
+              <text x="6" y="40" font-size="9.5" fill="var(--muted)">200~1000次/秒</text>
+              <line x1="85" y1="28" x2="435" y2="28" stroke="var(--chart-2)" stroke-opacity="0.35" stroke-width="1.5" />
+              <g fill="var(--chart-2)">
+                <circle cx="95" cy="28" r="3" /><circle cx="115" cy="28" r="3" /><circle cx="135" cy="28" r="3" />
+                <circle cx="155" cy="28" r="3" /><circle cx="175" cy="28" r="3" /><circle cx="195" cy="28" r="3" />
+                <circle cx="215" cy="28" r="3" /><circle cx="235" cy="28" r="3" /><circle cx="255" cy="28" r="3" />
+                <circle cx="275" cy="28" r="3" /><circle cx="295" cy="28" r="3" /><circle cx="315" cy="28" r="3" />
+                <circle cx="335" cy="28" r="3" /><circle cx="355" cy="28" r="3" /><circle cx="375" cy="28" r="3" />
+                <circle cx="395" cy="28" r="3" /><circle cx="415" cy="28" r="3" />
+              </g>
+
+              <text x="6" y="62" font-size="11" font-weight="600" fill="var(--chart-1)">视觉相机</text>
+              <text x="6" y="74" font-size="9.5" fill="var(--muted)">20~60帧/秒</text>
+              <line x1="85" y1="62" x2="435" y2="62" stroke="var(--chart-1)" stroke-opacity="0.35" stroke-width="1.5" />
+              <g fill="var(--chart-1)">
+                <rect x="91" y="56" width="8" height="12" rx="2" />
+                <rect x="191" y="56" width="8" height="12" rx="2" />
+                <rect x="291" y="56" width="8" height="12" rx="2" />
+                <rect x="391" y="56" width="8" height="12" rx="2" />
+              </g>
+
+              <text x="6" y="96" font-size="11" font-weight="600" fill="var(--chart-3)">激光雷达点流</text>
+              <text x="6" y="108" font-size="9.5" fill="var(--muted)">一帧跨度100毫秒</text>
+              <rect x="95" y="88" width="320" height="16" rx="4" fill="var(--chart-3)" fill-opacity="0.16" stroke="var(--chart-3)" stroke-width="1" />
+              <text x="198" y="99" font-size="10" fill="var(--fg)">持续吐出海量带时间戳的离散点</text>
+
+              <line x1="244" y1="16" x2="244" y2="112" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="3,2" />
+              <circle cx="244" cy="96" r="4.5" fill="var(--warning)" />
+              <rect x="250" y="34" width="138" height="19" rx="4" fill="var(--card)" stroke="var(--warning)" stroke-width="1" />
+              <text x="256" y="47" font-size="9.5" font-weight="600" fill="var(--fg)">按时间戳在惯导节点间插值</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="between">
+            <h3>前置条件 2：空间外参标定（对齐安装偏移）</h3>
+            <span class="tag" style="color: var(--chart-4);">固定刚体变换矩阵</span>
+          </div>
+          <p class="text-xs muted">
+            雷达、相机和惯性测量单元不可能重合装在同一个物理点上。必须预先标定出它们之间固定的<strong style="color: var(--fg);">平移距离与安装偏角（外参）</strong>，才能把雷达测出的点准确折算到机身惯导中心。
+          </p>
+          <div class="svg-box">
+            <svg viewBox="0 0 460 132" style="width: 100%; height: auto; display: block;" aria-label="多传感器空间外参示意图">
+              <rect x="70" y="46" width="235" height="68" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2" />
+              <text x="148" y="103" font-size="10.5" fill="var(--muted)">移动机器人 / 头显刚体机身</text>
+
+              <rect x="218" y="14" width="54" height="32" rx="6" fill="var(--chart-3)" fill-opacity="0.2" stroke="var(--chart-3)" stroke-width="1.8" />
+              <circle cx="245" cy="30" r="4" fill="var(--chart-3)" />
+              <text x="280" y="25" font-size="11" font-weight="700" fill="var(--chart-3)">激光雷达坐标系</text>
+              <text x="280" y="38" font-size="9.5" fill="var(--muted)">发射光束测出原始点</text>
+
+              <rect x="115" y="60" width="52" height="28" rx="5" fill="var(--chart-2)" fill-opacity="0.2" stroke="var(--chart-2)" stroke-width="1.8" />
+              <circle cx="141" cy="74" r="4" fill="var(--chart-2)" />
+              <text x="15" y="71" font-size="10.5" font-weight="700" fill="var(--chart-2)">机身惯导</text>
+              <text x="20" y="83" font-size="9.5" fill="var(--muted)">位姿核心</text>
+
+              <rect x="298" y="60" width="32" height="26" rx="4" fill="var(--chart-1)" fill-opacity="0.2" stroke="var(--chart-1)" stroke-width="1.8" />
+              <circle cx="314" cy="73" r="4" fill="var(--chart-1)" />
+              <text x="338" y="71" font-size="10.5" font-weight="700" fill="var(--chart-1)">视觉相机</text>
+              <text x="338" y="84" font-size="9.5" fill="var(--muted)">跟踪特征点</text>
+
+              <path d="M 241 32 Q 190 36 146 70" fill="none" stroke="var(--warning)" stroke-width="2" stroke-dasharray="4,2" />
+              <polygon points="145,71 153,69 149,63" fill="var(--warning)" />
+              <rect x="148" y="13" width="66" height="20" rx="4" fill="var(--card)" stroke="var(--warning)" stroke-width="1" />
+              <text x="155" y="26" font-size="9.5" font-weight="600" fill="var(--fg)">固定外参矩阵</text>
+
+              <line x1="308" y1="74" x2="171" y2="74" stroke="var(--chart-1)" stroke-width="1.6" stroke-dasharray="3,2" />
+              <text x="206" y="69" font-size="9.5" fill="var(--muted)">视觉-惯导外参</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="card stack-sm">
+        <div class="between">
+          <h3>四步协同建图流水线（短时靠视觉惯导，长时靠激光配准）</h3>
+          <span class="text-xs muted">点击任意步骤卡片查看底层解读</span>
+        </div>
+
+        <div class="grid grid-4">
+          <button type="button" data-pipe="0" class="pipe-btn select-btn on-surface active stack-xs">
+            <div class="between">
+              <span class="pill-num circle">1</span>
+              <span class="text-xs font-semi" style="color: var(--chart-3);">原始感知</span>
+            </div>
+            <div class="text-sm font-bold">采集带时间戳点流</div>
+            <p class="text-xs muted">激光雷达测距并结合角度解算三维坐标，给每个点打上微秒级采集时间戳。</p>
+          </button>
+
+          <button type="button" data-pipe="1" class="pipe-btn select-btn on-surface stack-xs">
+            <div class="between">
+              <span class="pill-num circle">2</span>
+              <span class="text-xs font-semi" style="color: var(--chart-2);">高频轨迹</span>
+            </div>
+            <div class="text-sm font-bold">视觉惯导输出位姿</div>
+            <p class="text-xs muted">视觉特征跟踪融合高频惯性预积分，输出连续平滑的六自由度运动轨迹。</p>
+          </button>
+
+          <button type="button" data-pipe="2" class="pipe-btn select-btn on-surface stack-xs">
+            <div class="between">
+              <span class="pill-num circle">3</span>
+              <span class="text-xs font-semi" style="color: var(--warning);">消除拉扯</span>
+            </div>
+            <div class="text-sm font-bold">逐点运动畸变补偿</div>
+            <p class="text-xs muted">按逐点时间戳在轨迹上插值，把 100 毫秒内边走边扫的歪斜点拉齐。</p>
+          </button>
+
+          <button type="button" data-pipe="3" class="pipe-btn select-btn on-surface stack-xs">
+            <div class="between">
+              <span class="pill-num circle">4</span>
+              <span class="text-xs font-semi" style="color: var(--success);">闭环精修</span>
+            </div>
+            <div class="text-sm font-bold">全局配准融入地图</div>
+            <p class="text-xs muted">以视觉惯导位姿为初值投射世界系，再与历史地图配准消除长期漂移。</p>
+          </button>
+        </div>
+
+        <div class="panel between text-xs">
+          <div class="stack-xs" style="flex: 1; min-width: 240px;">
+            <div id="pipe-detail-title" class="text-sm font-bold">步骤 1 深度解读：为什么每个点都必须带时间戳？</div>
+            <div id="pipe-detail-body" class="muted">
+              机械旋转或棱镜非重复扫描式激光雷达在 100 毫秒内会陆续发射数万个点。给每个点打上微秒级时间戳（或相对于帧首的时间偏移），是后续逐点查表补偿运动畸变的唯一时间凭证。
+            </div>
+          </div>
+          <span id="pipe-detail-tag" class="tag font-semi" style="color: var(--primary);">输入：距离 + 角度 + 逐点时间戳</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第三章：实时物理运动畸变与逐点位姿补偿模拟器 -->
+    <section id="sec-sim">
+      <div class="sec-head">
+        <div>
+          <div class="eyebrow">第三章 · 实时物理互动实验室</div>
+          <h2>亲眼看看：边走边转为什么会把墙扫歪？位姿补偿如何拉直？</h2>
+        </div>
+        <div class="text-xs muted">基于真实二维射线求交与刚体运动学实时演算（100 毫秒双圈高密覆盖）</div>
+      </div>
+
+      <div class="card stack">
+        <div class="sub-head">
+          <div class="row">
+            <button type="button" id="mode-compare" class="btn active">叠加对比（畸变 vs 补偿）</button>
+            <button type="button" id="mode-raw" class="btn">仅看未补偿（畸变歪墙）</button>
+            <button type="button" id="mode-comp" class="btn">仅看逐点补偿（精准还原）</button>
+          </div>
+          <div class="row">
+            <label class="check-pill">
+              <input id="toggle-dynamic" type="checkbox" />
+              <span>加入路过行人（动态物体）</span>
+            </label>
+            <button type="button" id="btn-play" class="btn">暂停扫描</button>
+          </div>
+        </div>
+
+        <div class="grid grid-12">
+          <div class="span-8 stack-sm">
+            <div class="canvas-box">
+              <canvas id="simCanvas" style="height: 410px;"></canvas>
+            </div>
+            <div class="legend">
+              <span class="legend-item"><span class="dash-line"></span>真实静态墙壁与立柱</span>
+              <span class="legend-item"><span class="dot" style="background: var(--error);"></span>未补偿点云（全帧共用帧尾位姿）</span>
+              <span class="legend-item"><span class="dot" style="background: var(--success);"></span>逐点补偿点云（按瞬时位姿纠偏）</span>
+              <span class="legend-item"><span class="dot" style="background: var(--warning);"></span>当前激光束 / 纠偏连线</span>
+            </div>
+          </div>
+
+          <div class="span-4 stack-sm">
+            <div class="panel stack">
+              <div class="text-xs font-bold">调节机器人运动状态（一帧扫描固定 100 毫秒）</div>
+
+              <div class="stack-xs">
+                <div class="between text-xs">
+                  <label for="slider-speed" class="muted">前进线速度</label>
+                  <span id="val-speed" class="mono font-bold">2.0 米/秒</span>
+                </div>
+                <input id="slider-speed" type="range" min="0" max="4.0" step="0.1" value="2.0" />
+                <div class="between text-xs muted"><span>静止 0</span><span>典型 1.0</span><span>高速 4.0</span></div>
+              </div>
+
+              <div class="stack-xs">
+                <div class="between text-xs">
+                  <label for="slider-omega" class="muted">转弯角速度（旋转畸变更剧烈）</label>
+                  <span id="val-omega" class="mono font-bold">45 度/秒</span>
+                </div>
+                <input id="slider-omega" type="range" min="-90" max="90" step="5" value="45" />
+                <div class="between text-xs muted"><span>左转 -90°</span><span>直行 0°</span><span>右转 +90°</span></div>
+              </div>
+
+              <div class="stack-xs" style="padding-top: 10px; border-top: 1px solid var(--card-border);">
+                <div class="between text-xs">
+                  <label for="slider-time" class="muted">手动拖动当前帧采样时刻</label>
+                  <span id="val-time" class="mono font-bold" style="color: var(--primary);">100.0 毫秒</span>
+                </div>
+                <input id="slider-time" type="range" min="0" max="100" step="1" value="100" />
+                <div class="text-xs muted">拖动可逐毫秒观察激光束扫描与点云形成</div>
+              </div>
+            </div>
+
+            <div class="panel stack-sm">
+              <div class="text-xs font-bold">100 毫秒单帧误差实时量化</div>
+              <div class="grid grid-2" style="gap: 8px;">
+                <div class="metric-card">
+                  <div class="text-xs muted">帧内直线位移</div>
+                  <div id="metric-disp" class="metric-val mono">200 毫米</div>
+                </div>
+                <div class="metric-card">
+                  <div class="text-xs muted">帧内身体转角</div>
+                  <div id="metric-rot" class="metric-val mono">4.5 度</div>
+                </div>
+              </div>
+              <div class="metric-card stack-xs">
+                <div class="between text-xs">
+                  <span class="muted">静态墙体最大未补偿错位</span>
+                  <span id="metric-err" class="mono font-bold" style="color: var(--error);">约 520 毫米</span>
+                </div>
+                <div class="text-xs muted">补偿后静态墙体错位：<strong style="color: var(--success);">0 毫米（严格贴合）</strong></div>
+              </div>
+
+              <div id="dynamic-alert" class="alert-box hidden stack-xs">
+                <div class="font-bold" style="color: var(--warning);">注意观察紫色行人的“双分身叠影”！</div>
+                <p class="muted">
+                  一帧 100 毫秒内激光两度扫过现场：开启逐点位姿补偿后，静止墙壁两圈点云完全重合严丝合缝，唯独横穿走动的行人因为<strong style="color: var(--fg);">自身也在移动</strong>，依然留下两个错开的叠影——自身位姿补偿无法消除外部动态目标畸变！
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第四章：逐点时间插值与两种等价坐标变换链路 -->
+    <section id="sec-math">
+      <div class="sec-head">
+        <div>
+          <div class="eyebrow">第四章 · 底层算法拆解</div>
+          <h2>位姿具体如何计算补偿？插值原理与两种坐标变换链</h2>
+        </div>
+      </div>
+
+      <div class="grid grid-12">
+        <div class="span-6 card stack-sm">
+          <div class="between">
+            <h3>步骤 A：逐点时间插值（求那一微秒的瞬时位姿）</h3>
+            <span class="tag" style="color: var(--chart-2);">平移线性 + 旋转球面</span>
+          </div>
+          <p class="text-xs muted">
+            惯导位姿按离散节拍输出（假设每 5 毫秒一个节点）。当某束激光恰好落在两个节点之间时，按时间比例系数进行插值。拖动滑块体验计算过程：
+          </p>
+
+          <div class="panel stack-sm">
+            <div class="between text-xs">
+              <span class="muted">激光点采样时刻（40.0 ~ 45.0 毫秒之间）</span>
+              <span id="interp-time-label" class="mono font-bold" style="color: var(--primary);">43.2 毫秒（比例 64%）</span>
+            </div>
+            <input id="slider-interp" type="range" min="0" max="100" value="64" />
+            <div class="canvas-box">
+              <canvas id="interpCanvas" style="height: 205px;"></canvas>
+            </div>
+          </div>
+
+          <div class="grid grid-2" style="gap: 10px;">
+            <div class="panel stack-xs text-xs">
+              <div class="font-bold" style="color: var(--chart-1);">位置（平移线性插值）</div>
+              <div id="interp-pos" class="mono font-bold">横坐标 1.64 米，纵坐标 0.32 米</div>
+              <div class="muted">沿前后两节点连线按时间占比取值</div>
+            </div>
+            <div class="panel stack-xs text-xs">
+              <div class="font-bold" style="color: var(--chart-3);">朝向（球面线性插值）</div>
+              <div id="interp-ang" class="mono font-bold">航向角 28.8 度</div>
+              <div class="muted">在旋转空间沿最短圆弧匀速平滑过渡</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="span-6 card stack" style="justify-content: space-between;">
+          <div class="stack-sm">
+            <div class="between">
+              <h3>步骤 B：坐标刚体变换（两种等价工程写法）</h3>
+              <div class="tab-group">
+                <button type="button" id="math-tab-1" class="tab-btn active">写法一：拉回帧尾系</button>
+                <button type="button" id="math-tab-2" class="tab-btn">写法二：直投世界系</button>
+              </div>
+            </div>
+
+            <div id="math-panel-1" class="stack-sm">
+              <p class="text-xs muted">
+                适合需要把当前帧当成独立扫描帧、后续再与地图做配准的系统。本质是把 100 毫秒内每个点都折算到<strong style="color: var(--fg);">帧结束瞬间</strong>的雷达坐标系下：
+              </p>
+              <div class="stack-xs">
+                <div class="step-item">
+                  <span class="step-badge" style="background: rgba(217, 119, 6, 0.16); color: var(--chart-3);">1</span>
+                  <div>
+                    <div class="font-bold">雷达系 → 机身惯导系（乘固定外参）</div>
+                    <div class="text-xs muted">消除激光雷达与惯性测量单元之间的物理安装偏移</div>
+                  </div>
+                </div>
+                <div class="step-item">
+                  <span class="step-badge" style="background: rgba(13, 148, 136, 0.16); color: var(--chart-2);">2</span>
+                  <div>
+                    <div class="font-bold">机身系 → 世界系（乘该点时刻的瞬时位姿）</div>
+                    <div class="text-xs muted">将点准确放到它在真实物理世界中所处的静止坐标</div>
+                  </div>
+                </div>
+                <div class="step-item">
+                  <span class="step-badge" style="background: rgba(37, 99, 235, 0.16); color: var(--chart-1);">3</span>
+                  <div>
+                    <div class="font-bold">世界系 → 帧尾统一雷达系（乘帧尾位姿逆矩阵）</div>
+                    <div class="text-xs muted">把全帧所有点统一拽回帧尾视野，得到无畸变的标准局部帧</div>
+                  </div>
+                </div>
+              </div>
+              <div class="formula-box mono">去畸变点 = 外参逆 × 帧尾位姿逆 × 瞬时位姿(t) × 外参 × 原始雷达点(t)</div>
+            </div>
+
+            <div id="math-panel-2" class="stack-sm hidden">
+              <p class="text-xs muted">
+                当视觉惯性里程计给出的位姿已经足够精准时，不需要先折算回帧尾，直接用每个点专属的瞬时位姿一步投射到静止的世界地图，同时完成<strong style="color: var(--fg);">去畸变 + 建图定位</strong>：
+              </p>
+              <div class="stack-xs">
+                <div class="step-item">
+                  <span class="step-badge" style="background: rgba(217, 119, 6, 0.16); color: var(--chart-3);">1</span>
+                  <div>
+                    <div class="font-bold">雷达系 → 机身惯导系（乘固定外参）</div>
+                    <div class="text-xs muted">将原始激光点统一到设备刚体运动中心</div>
+                  </div>
+                </div>
+                <div class="step-item">
+                  <span class="step-badge" style="background: rgba(21, 128, 61, 0.16); color: var(--success);">2</span>
+                  <div>
+                    <div class="font-bold">机身系 → 世界地图系（乘该点专属瞬时位姿）</div>
+                    <div class="text-xs muted">因为每个点乘的是自己发射那一微秒的位姿，落入世界系瞬间即自动消除了运动错位</div>
+                  </div>
+                </div>
+              </div>
+              <div class="formula-box mono">世界地图点 = 瞬时位姿(t) × 外参 × 原始雷达点(t)</div>
+            </div>
+          </div>
+
+          <div class="panel stack-xs text-xs">
+            <div class="between">
+              <span class="font-bold">步骤 C：紧耦合迭代精修（高速急转弯进阶保障）</span>
+              <span class="font-semi" style="color: var(--success);">循环 2~3 次收敛</span>
+            </div>
+            <div class="row" style="gap: 6px;">
+              <span class="flow-chip">① 惯导预测去畸变</span>
+              <span class="muted">→</span>
+              <span class="flow-chip">② 点云与地图配准算残差</span>
+              <span class="muted">→</span>
+              <span class="flow-chip">③ 反修位姿与惯导零偏</span>
+              <span class="muted">→</span>
+              <span class="flow-chip" style="border-color: var(--success); color: var(--success); font-weight: 600;">④ 重新去畸变贴合</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 第五章：工程避坑清单 -->
+    <section id="sec-summary">
+      <div class="sec-head">
+        <div>
+          <div class="eyebrow">第五章 · 工程避坑清单</div>
+          <h2>实际研发与验收中最容易踩坑的 4 个关键点</h2>
+        </div>
+      </div>
+
+      <div class="grid grid-4">
+        <div class="card stack-xs">
+          <div class="text-xs font-bold" style="color: var(--error);">坑点 1 · 低估旋转畸变</div>
+          <div class="text-sm font-bold">远处点云最怕机身转弯</div>
+          <p class="text-xs muted">
+            直线运动每 100 毫秒最多错位 10 厘米；但若设备在 100 毫秒内转了 5 度，10 米外的墙面横向就会直接歪出近 87 厘米。转弯测试比直线测试更能检验补偿算法。
+          </p>
+        </div>
+        <div class="card stack-xs">
+          <div class="text-xs font-bold" style="color: var(--warning);">坑点 2 · 时钟未严格对准</div>
+          <div class="text-sm font-bold">10 毫秒时差就会出双影墙</div>
+          <p class="text-xs muted">
+            若雷达与惯导没有做硬件脉冲同步或精准软件时钟对齐，插值查到的其实是“十毫秒前”的旧位姿，高速转向时会出现明显的重影双层墙。
+          </p>
+        </div>
+        <div class="card stack-xs">
+          <div class="text-xs font-bold" style="color: var(--chart-1);">坑点 3 · 混淆动态物体</div>
+          <div class="text-sm font-bold">位姿补偿治不了行人拖影</div>
+          <p class="text-xs muted">
+            自身位姿补偿只针对静止背景有效。扫描过程中行走的路人、驶过的车辆依然会在点云里拉出残影，需依赖动态点滤除或语义分割剔除。
+          </p>
+        </div>
+        <div class="card stack-xs">
+          <div class="text-xs font-bold" style="color: var(--success);">坑点 4 · 只看雷达单机参数</div>
+          <div class="text-sm font-bold">评价完整系统而非单硬件</div>
+          <p class="text-xs muted">
+            最终点云建图精度不是雷达标称测距精度，而是“测距误差 + 角度分辨率 + 外参标定 + 时间同步 + 轨迹估计与补偿算法”共同叠加的系统表现。
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // ========= 主题读取与明暗切换 =========
+    const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function isDarkMode() {
+      const explicit = document.documentElement.getAttribute('data-theme');
+      if (explicit === 'dark') return true;
+      if (explicit === 'light') return false;
+      return darkMq.matches;
+    }
+
+    function updateThemeBtnLabel() {
+      const btn = document.getElementById('btn-theme');
+      if (btn) btn.textContent = isDarkMode() ? '切换浅色' : '切换深色';
+    }
+
+    document.getElementById('btn-theme').addEventListener('click', () => {
+      document.documentElement.setAttribute('data-theme', isDarkMode() ? 'light' : 'dark');
+      updateThemeBtnLabel();
+      redrawAll();
+    });
+    if (typeof darkMq.addEventListener === 'function') {
+      darkMq.addEventListener('change', () => { updateThemeBtnLabel(); redrawAll(); });
+    }
+
+    function getThemeColors() {
+      const s = getComputedStyle(document.documentElement);
+      const pick = (name, fallback) => s.getPropertyValue(name).trim() || fallback;
+      return {
+        bg: pick('--surface', '#ffffff'),
+        card: pick('--card', '#f2f6f4'),
+        border: pick('--border', '#d5dfda'),
+        fg: pick('--fg', '#1d2624'),
+        muted: pick('--muted', '#5a6964'),
+        primary: pick('--primary', '#17604f'),
+        chart1: pick('--chart-1', '#2563eb'),
+        chart2: pick('--chart-2', '#0d9488'),
+        chart3: pick('--chart-3', '#d97706'),
+        chart4: pick('--chart-4', '#9333ea'),
+        success: pick('--success', '#15803d'),
+        warning: pick('--warning', '#d97706'),
+        error: pick('--error', '#dc2626'),
+        grid: pick('--grid-line', 'rgba(29, 38, 36, 0.06)')
+      };
+    }
+
+    function setupCanvas(canvas) {
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      canvas.width = Math.round(rect.width * dpr);
+      canvas.height = Math.round(rect.height * dpr);
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, w: rect.width, h: rect.height };
+    }
+
+    function traceRoundRect(ctx, x, y, w, h, r) {
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, w, h, r);
+        return;
+      }
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    // ========= 共享真实室内场景几何 =========
+    const roomWalls = [
+      { x1: 0.5, y1: -2.0, x2: 5.9, y2: -2.0 },
+      { x1: 5.9, y1: -2.0, x2: 5.9, y2: 2.0 },
+      { x1: 0.5, y1: 2.0, x2: 5.9, y2: 2.0 },
+      { x1: 0.5, y1: -2.0, x2: 0.5, y2: 2.0 },
+      { x1: 4.1, y1: -2.0, x2: 4.1, y2: -0.75 }
+    ];
+    const roomPillar = { cx: 4.35, cy: 0.95, r: 0.36 };
+
+    function raySegmentIntersect(ox, oy, dx, dy, x1, y1, x2, y2) {
+      const vx = x2 - x1;
+      const vy = y2 - y1;
+      const denom = dx * vy - dy * vx;
+      if (Math.abs(denom) < 1e-8) return null;
+      const qpx = x1 - ox;
+      const qpy = y1 - oy;
+      const t = (qpx * vy - qpy * vx) / denom;
+      const u = (qpx * dy - qpy * dx) / denom;
+      if (t > 0.02 && u >= 0 && u <= 1) return t;
+      return null;
+    }
+
+    function rayCircleIntersect(ox, oy, dx, dy, cx, cy, r) {
+      const fx = ox - cx;
+      const fy = oy - cy;
+      const b = 2 * (fx * dx + fy * dy);
+      const c = fx * fx + fy * fy - r * r;
+      const disc = b * b - 4 * c;
+      if (disc < 0) return null;
+      const sq = Math.sqrt(disc);
+      const t1 = (-b - sq) / 2;
+      const t2 = (-b + sq) / 2;
+      if (t1 > 0.02) return t1;
+      if (t2 > 0.02) return t2;
+      return null;
+    }
+
+    // ========= 第一章：三大坐标系演变画布 =========
+    let currentStage = 0;
+    const stageMeta = [
+      {
+        title: '阶段 1 示意：每个点都出生在不同的移动原点',
+        subtitle: '橙色虚影代表 0→100 毫秒期间雷达经过的不同位置，直接拼在一起导致垂直墙面变斜',
+        badge: '参考系：瞬时移动雷达系',
+        note: '红色点云因未扣减运动位移，在统一视野下严重倾斜错位'
+      },
+      {
+        title: '阶段 2 示意：全帧拉齐到“帧尾统一时刻”的雷达系',
+        subtitle: '把 0~100 毫秒内所有点的运动位移反向抵消，等效于设备在帧尾静止瞬间拍下',
+        badge: '参考系：帧尾统一雷达系',
+        note: '绿色点云恢复笔直，但原点仍跟随机器人停留在当前帧尾位置'
+      },
+      {
+        title: '阶段 3 示意：多帧连续叠加到固定静止的世界坐标系',
+        subtitle: '以开机原点为全球固定坐标，把第 1 帧、第 2 帧、第 3 帧无缝拼接成完整大地图',
+        badge: '参考系：开机静止世界系',
+        note: '无论机器人走多远，地图坐标原点始终锚定在初始静止位置'
+      }
+    ];
+
+    function drawAxis(ctx, ox, oy, len, color, label) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + len, oy); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ox + len, oy); ctx.lineTo(ox + len - 7, oy - 4); ctx.lineTo(ox + len - 7, oy + 4); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox, oy - len); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(ox, oy - len); ctx.lineTo(ox - 4, oy - len + 7); ctx.lineTo(ox + 4, oy - len + 7); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(label, ox - 16, oy + 19);
+      ctx.restore();
+    }
+
+    function drawStageCanvas() {
+      const canvas = document.getElementById('stageCanvas');
+      const setup = setupCanvas(canvas);
+      if (!setup) return;
+      const { ctx, w, h } = setup;
+      const c = getThemeColors();
+
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.strokeStyle = c.grid;
+      ctx.lineWidth = 1;
+      for (let x = 20; x < w; x += 28) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }
+      for (let y = 20; y < h; y += 28) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+      const wallX = w * 0.68;
+      const wallTop = h * 0.18;
+      const wallBot = h * 0.84;
+
+      ctx.save();
+      ctx.strokeStyle = c.chart1;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(wallX - 65, wallTop);
+      ctx.lineTo(wallX, wallTop);
+      ctx.lineTo(wallX, wallBot);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = c.chart1;
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText('真实笔直墙面', wallX - 74, wallTop - 10);
+
+      if (currentStage === 0) {
+        const startX = w * 0.16;
+        const endX = w * 0.36;
+        const cy = h * 0.56;
+
+        ctx.strokeStyle = c.warning;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(startX, cy); ctx.lineTo(endX, cy); ctx.stroke();
+
+        const steps = 6;
+        for (let i = 0; i <= steps; i++) {
+          const frac = i / steps;
+          const rx = startX + (endX - startX) * frac;
+          const wy = wallTop + (wallBot - wallTop) * frac;
+
+          ctx.fillStyle = i === steps ? c.warning : 'rgba(217, 119, 6, 0.22)';
+          ctx.strokeStyle = c.warning;
+          ctx.lineWidth = i === steps ? 2 : 1;
+          ctx.beginPath(); ctx.arc(rx, cy, i === steps ? 9 : 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(217, 119, 6, 0.32)';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(rx, cy); ctx.lineTo(wallX, wy); ctx.stroke();
+
+          const distortedX = endX + (wallX - rx);
+          const distortedY = wy;
+
+          ctx.strokeStyle = 'rgba(220, 38, 38, 0.35)';
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(wallX, wy); ctx.lineTo(distortedX, distortedY); ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.fillStyle = c.error;
+          ctx.beginPath(); ctx.arc(distortedX, distortedY, 4.5, 0, Math.PI * 2); ctx.fill();
+        }
+
+        ctx.strokeStyle = c.error;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(endX + (wallX - startX), wallTop);
+        ctx.lineTo(wallX, wallBot);
+        ctx.stroke();
+
+        ctx.fillStyle = c.error;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('未补偿：墙被拉斜！', Math.min(w - 12, endX + (wallX - startX) + 12), wallTop - 10);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = c.fg;
+        ctx.font = '11px sans-serif';
+        ctx.fillText('0毫秒起点', startX - 24, cy + 24);
+        ctx.fillText('100毫秒帧尾', endX - 28, cy + 24);
+        ctx.fillStyle = c.muted;
+        ctx.fillText('机器人一边前进一边扫 →', startX + 4, cy - 16);
+      } else if (currentStage === 1) {
+        const startX = w * 0.16;
+        const endX = w * 0.36;
+        const cy = h * 0.56;
+
+        ctx.strokeStyle = c.muted;
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(startX, cy); ctx.lineTo(endX, cy); ctx.stroke();
+        ctx.setLineDash([]);
+
+        drawAxis(ctx, endX, cy, 42, c.warning, '帧尾基准原点 (100毫秒)');
+
+        const steps = 10;
+        for (let i = 0; i <= steps; i++) {
+          const frac = i / steps;
+          const wy = wallTop + (wallBot - wallTop) * frac;
+          const oldX = endX + (wallX - (startX + (endX - startX) * frac));
+
+          if (i % 2 === 0 && i < steps) {
+            ctx.fillStyle = 'rgba(220, 38, 38, 0.35)';
+            ctx.beginPath(); ctx.arc(oldX, wy, 3.5, 0, Math.PI * 2); ctx.fill();
+
+            ctx.strokeStyle = c.warning;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.moveTo(oldX - 4, wy); ctx.lineTo(wallX + 6, wy); ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(wallX + 6, wy);
+            ctx.lineTo(wallX + 12, wy - 3.5);
+            ctx.lineTo(wallX + 12, wy + 3.5);
+            ctx.closePath();
+            ctx.fillStyle = c.warning;
+            ctx.fill();
+          }
+
+          ctx.strokeStyle = 'rgba(21, 128, 61, 0.22)';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(endX, cy); ctx.lineTo(wallX, wy); ctx.stroke();
+
+          ctx.fillStyle = c.success;
+          ctx.beginPath(); ctx.arc(wallX, wy, 4.5, 0, Math.PI * 2); ctx.fill();
+        }
+
+        ctx.fillStyle = c.success;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText('逐点扣减位移 → 墙面笔直还原！', wallX - 96, wallBot + 22);
+      } else {
+        const worldX = w * 0.14;
+        const worldY = h * 0.78;
+
+        drawAxis(ctx, worldX, worldY, 52, c.warning, '世界坐标系原点（开机静止）');
+
+        const frames = [
+          { x: w * 0.22, y: h * 0.66, label: '第1帧', color: c.chart1 },
+          { x: w * 0.36, y: h * 0.54, label: '第2帧', color: c.chart2 },
+          { x: w * 0.50, y: h * 0.42, label: '第3帧', color: c.chart3 }
+        ];
+
+        ctx.strokeStyle = c.primary;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(worldX, worldY);
+        frames.forEach(f => ctx.lineTo(f.x, f.y));
+        ctx.stroke();
+
+        frames.forEach((f, idx) => {
+          ctx.fillStyle = f.color;
+          ctx.beginPath(); ctx.arc(f.x, f.y, 7, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = c.fg;
+          ctx.font = 'bold 11px sans-serif';
+          ctx.fillText(f.label, f.x - 14, f.y - 12);
+
+          const segStart = idx * 0.26;
+          const segEnd = segStart + 0.46;
+          for (let j = 0; j <= 6; j++) {
+            const p = Math.min(1, segStart + (segEnd - segStart) * (j / 6));
+            const wy = wallTop + (wallBot - wallTop) * p;
+            ctx.strokeStyle = f.color;
+            ctx.globalAlpha = 0.18;
+            ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.lineTo(wallX, wy); ctx.stroke();
+            ctx.globalAlpha = 1;
+
+            ctx.fillStyle = c.success;
+            ctx.beginPath(); ctx.arc(wallX + (idx - 1) * 1.2, wy, 4, 0, Math.PI * 2); ctx.fill();
+          }
+        });
+
+        for (let k = 0; k <= 5; k++) {
+          ctx.fillStyle = c.success;
+          ctx.beginPath(); ctx.arc(wallX - k * 13, wallTop, 4, 0, Math.PI * 2); ctx.fill();
+        }
+
+        ctx.fillStyle = c.success;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.fillText('多帧去畸变点云无缝叠加成全局地图', wallX - 155, wallBot + 22);
+      }
+    }
+
+    document.querySelectorAll('.stage-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        currentStage = Number(btn.dataset.stage);
+        document.querySelectorAll('.stage-btn').forEach(b => {
+          b.classList.toggle('active', Number(b.dataset.stage) === currentStage);
+        });
+        const meta = stageMeta[currentStage];
+        document.getElementById('stage-title').textContent = meta.title;
+        document.getElementById('stage-subtitle').textContent = meta.subtitle;
+        document.getElementById('stage-badge').textContent = meta.badge;
+        document.getElementById('stage-note').textContent = meta.note;
+        drawStageCanvas();
+      });
+    });
+
+    // ========= 核心深挖：为什么按 100 毫秒切一帧 =========
+    let frameWindowMs = 100;
+
+    function updateWindowPresets() {
+      document.querySelectorAll('.win-preset').forEach(btn => {
+        const val = Number(btn.dataset.win);
+        btn.classList.toggle('active', Math.abs(frameWindowMs - val) < 3);
+      });
+    }
+
+    function drawFrameWindowCanvas() {
+      const canvas = document.getElementById('windowCanvas');
+      if (!canvas) return;
+      const setup = setupCanvas(canvas);
+      if (!setup) return;
+      const { ctx, w, h } = setup;
+      const c = getThemeColors();
+
+      ctx.clearRect(0, 0, w, h);
+
+      const padX = 20, padY = 22;
+      const scale = Math.min((w - padX * 2) / 6.0, (h - padY * 2) / 4.4);
+      const ox = (w - 6.4 * scale) / 2;
+      const oy = h / 2;
+      const toPx = (wx, wy) => ({ x: ox + wx * scale, y: oy + wy * scale });
+
+      ctx.strokeStyle = c.grid;
+      ctx.lineWidth = 1;
+      for (let gx = 0.5; gx <= 6.0; gx += 0.5) {
+        const p1 = toPx(gx, -2.1), p2 = toPx(gx, 2.1);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+      for (let gy = -2.0; gy <= 2.0; gy += 0.5) {
+        const p1 = toPx(0.3, gy), p2 = toPx(6.1, gy);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.strokeStyle = c.muted;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 4]);
+      roomWalls.forEach(wall => {
+        const a = toPx(wall.x1, wall.y1);
+        const b = toPx(wall.x2, wall.y2);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      });
+      const pilC = toPx(roomPillar.cx, roomPillar.cy);
+      ctx.beginPath(); ctx.arc(pilC.x, pilC.y, roomPillar.r * scale, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      const tSec = frameWindowMs / 1000;
+      const rx = 2.35, ry = 0.15;
+
+      const numRays = Math.max(8, Math.round(frameWindowMs * 1.15));
+      const driftMaxM = frameWindowMs <= 120
+        ? (frameWindowMs / 120) * 0.012
+        : 0.012 + Math.pow((frameWindowMs - 120) / 880, 1.55) * 0.34;
+      const driftAngleMax = frameWindowMs <= 120
+        ? 0
+        : Math.pow((frameWindowMs - 120) / 880, 1.45) * 0.11;
+
+      const pedX0 = 1.6;
+      const pedY = -1.15;
+      const pedDist = Math.min(2.1, 1.5 * tSec);
+      const pedEndPx = toPx(pedX0 + pedDist, pedY);
+      const pedStartPx = toPx(pedX0, pedY);
+
+      ctx.save();
+      ctx.strokeStyle = c.chart4;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(pedStartPx.x, pedStartPx.y); ctx.lineTo(pedEndPx.x, pedEndPx.y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(147, 51, 234, 0.15)';
+      ctx.beginPath(); ctx.arc(pedEndPx.x, pedEndPx.y, 0.22 * scale, 0, Math.PI * 2); ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      const goldenStep = 2.399963229728653;
+      for (let i = 0; i < numRays; i++) {
+        const frac = numRays > 1 ? i / (numRays - 1) : 0;
+        const alpha = (i * goldenStep) % (Math.PI * 2);
+        const dx = Math.cos(alpha);
+        const dy = Math.sin(alpha);
+
+        let minDist = 12;
+        let hitPed = false;
+        for (const wall of roomWalls) {
+          const d = raySegmentIntersect(rx, ry, dx, dy, wall.x1, wall.y1, wall.x2, wall.y2);
+          if (d !== null && d < minDist) { minDist = d; hitPed = false; }
+        }
+        const dp = rayCircleIntersect(rx, ry, dx, dy, roomPillar.cx, roomPillar.cy, roomPillar.r);
+        if (dp !== null && dp < minDist) { minDist = dp; hitPed = false; }
+
+        const pedCx = pedX0 + pedDist * frac;
+        const dped = rayCircleIntersect(rx, ry, dx, dy, pedCx, pedY, 0.22);
+        if (dped !== null && dped < minDist) { minDist = dped; hitPed = true; }
+
+        if (minDist < 11) {
+          const driftRatio = frac * frac;
+          const angErr = driftAngleMax * driftRatio;
+          const pxWorld = rx + minDist * Math.cos(alpha + angErr) + driftMaxM * driftRatio * 0.7;
+          const pyWorld = ry + minDist * Math.sin(alpha + angErr) - driftMaxM * driftRatio * 0.5;
+          const pt = toPx(pxWorld, pyWorld);
+
+          ctx.fillStyle = hitPed ? c.chart4 : (frameWindowMs > 260 && frac > 0.5 ? c.warning : c.success);
+          ctx.globalAlpha = hitPed ? 0.92 : (frameWindowMs > 300 ? 0.65 : 0.9);
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, hitPed ? 3.2 : (frameWindowMs < 30 ? 3.4 : 2.3), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      const bot = toPx(rx, ry);
+      ctx.fillStyle = c.primary;
+      ctx.beginPath(); ctx.arc(bot.x, bot.y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = c.fg;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      let badgeText = '';
+      let badgeColor = c.success;
+      if (frameWindowMs < 35) {
+        badgeText = `当前 ${frameWindowMs} 毫秒：单帧点太稀疏，凑不出完整墙体，配准易失败！`;
+        badgeColor = c.error;
+      } else if (frameWindowMs <= 140) {
+        badgeText = `当前 ${frameWindowMs} 毫秒：黄金窗口！轮廓清晰、惯导零漂、响应够快`;
+        badgeColor = c.success;
+      } else if (frameWindowMs <= 300) {
+        badgeText = `当前 ${frameWindowMs} 毫秒：延迟开始变明显，行人残影与惯导漂移抬头`;
+        badgeColor = c.warning;
+      } else {
+        badgeText = `当前 ${frameWindowMs} 毫秒：窗口过长！墙面因漂移发虚，行人拉出长拖影`;
+        badgeColor = c.error;
+      }
+
+      ctx.save();
+      ctx.font = 'bold 11.5px sans-serif';
+      const tw = ctx.measureText(badgeText).width;
+      ctx.fillStyle = c.card;
+      ctx.strokeStyle = badgeColor;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      traceRoundRect(ctx, 10, 8, Math.min(w - 20, tw + 18), 24, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c.fg;
+      ctx.fillText(badgeText, 19, 24);
+      ctx.restore();
+
+      const hz = (1000 / frameWindowMs).toFixed(1);
+      const blindCm = Math.round(2.0 * tSec * 100);
+      document.getElementById('win-readout').textContent = `${frameWindowMs} 毫秒（相当于每秒 ${hz} 帧）`;
+      document.getElementById('win-blind-dist').textContent = `车速2米/秒时单帧盲跑：${blindCm} 厘米`;
+
+      const densityPct = Math.min(100, Math.round((1 - Math.exp(-frameWindowMs / 55)) * 100));
+      const densityCol = densityPct < 45 ? 'var(--error)' : (densityPct < 70 ? 'var(--warning)' : 'var(--success)');
+      const densityTxt = densityPct < 45 ? '极度稀疏（缺墙）' : (densityPct < 70 ? '略显单薄' : '完整清晰');
+      document.getElementById('bar-density').style.width = `${densityPct}%`;
+      document.getElementById('bar-density').style.background = densityCol;
+      document.getElementById('bar-txt-density').textContent = densityTxt;
+      document.getElementById('bar-txt-density').style.color = densityCol;
+
+      const driftPct = Math.min(100, Math.max(5, Math.round(Math.pow(frameWindowMs / 1000, 1.35) * 100)));
+      const driftCol = driftPct < 20 ? 'var(--success)' : (driftPct < 48 ? 'var(--warning)' : 'var(--error)');
+      const driftTxt = driftPct < 20 ? '极低（可忽略）' : (driftPct < 48 ? '中等（边角略虚）' : '严重（墙面错层）');
+      document.getElementById('bar-drift').style.width = `${driftPct}%`;
+      document.getElementById('bar-drift').style.background = driftCol;
+      document.getElementById('bar-txt-drift').textContent = driftTxt;
+      document.getElementById('bar-txt-drift').style.color = driftCol;
+
+      const latPct = Math.min(100, Math.max(4, Math.round((frameWindowMs / 700) * 100)));
+      const latCol = frameWindowMs <= 120 ? 'var(--success)' : (frameWindowMs <= 260 ? 'var(--warning)' : 'var(--error)');
+      const latTxt = frameWindowMs <= 120 ? `响应及时（${frameWindowMs}毫秒）` : (frameWindowMs <= 260 ? `略感迟钝（${frameWindowMs}毫秒）` : `严重滞后（盲跑${blindCm}厘米）`);
+      document.getElementById('bar-latency').style.width = `${latPct}%`;
+      document.getElementById('bar-latency').style.background = latCol;
+      document.getElementById('bar-txt-latency').textContent = latTxt;
+      document.getElementById('bar-txt-latency').style.color = latCol;
+
+      const ghostCm = Math.round(1.5 * tSec * 100);
+      const ghostPct = Math.min(100, Math.max(4, Math.round((ghostCm / 120) * 100)));
+      const ghostCol = ghostCm <= 18 ? 'var(--success)' : (ghostCm <= 40 ? 'var(--warning)' : 'var(--error)');
+      const ghostTxt = ghostCm <= 18 ? `轻微可控（约${ghostCm}厘米）` : (ghostCm <= 40 ? `明显拉长（约${ghostCm}厘米）` : `触目惊心（拖尾${ghostCm}厘米）`);
+      document.getElementById('bar-ghost').style.width = `${ghostPct}%`;
+      document.getElementById('bar-ghost').style.background = ghostCol;
+      document.getElementById('bar-txt-ghost').textContent = ghostTxt;
+      document.getElementById('bar-txt-ghost').style.color = ghostCol;
+
+      const vBox = document.getElementById('win-verdict');
+      const vTitle = document.getElementById('win-verdict-title');
+      const vBody = document.getElementById('win-verdict-body');
+      if (frameWindowMs < 35) {
+        vBox.style.borderColor = 'var(--error)';
+        vTitle.style.color = 'var(--error)';
+        vTitle.textContent = `诊断：${frameWindowMs} 毫秒切得太短了（几何骨架凑不齐）`;
+        vBody.textContent = '单帧里只有零零散散极少的点，连一面完整的直墙或拐角都连不成线；送到后端与历史地图做几何匹配时缺少约束，极易配准跑飞！';
+      } else if (frameWindowMs <= 140) {
+        vBox.style.borderColor = 'var(--success)';
+        vTitle.style.color = 'var(--success)';
+        vTitle.textContent = `诊断：${frameWindowMs} 毫秒落在最经典的工程黄金区！`;
+        vBody.textContent = '50~100 毫秒（每秒 10~20 帧）恰好匹配多数机械雷达旋转一圈或固态雷达扫出清晰轮廓的周期；既凑够了稳固的墙面几何特征，又让惯导在极短时间内近乎零漂移、延迟低、动态残影小。';
+      } else if (frameWindowMs <= 300) {
+        vBox.style.borderColor = 'var(--warning)';
+        vTitle.style.color = 'var(--warning)';
+        vTitle.textContent = `诊断：${frameWindowMs} 毫秒偏长（仅适合低速手持静态扫描）`;
+        vBody.textContent = '如果设备几乎不动、周围也没人走动，拉长窗口可以攒出更密的墙面；但只要开始跑动或有人经过，感知滞后与动态残影就会迅速暴露。';
+      } else {
+        vBox.style.borderColor = 'var(--error)';
+        vTitle.style.color = 'var(--error)';
+        vTitle.textContent = `诊断：${frameWindowMs} 毫秒太长了（又飘、又慢、又拖影）`;
+        vBody.textContent = `半秒以上不校正，惯导积分漂移已让墙面发虚重影；车速每秒 2 米时，还没凑完一帧车已经盲跑出 ${blindCm} 厘米，根本来不及避障，走动的行人更会拖出长达 ${ghostCm} 厘米的紫色残影带！`;
+      }
+    }
+
+    document.getElementById('slider-window').addEventListener('input', (e) => {
+      frameWindowMs = Number(e.target.value);
+      updateWindowPresets();
+      drawFrameWindowCanvas();
+    });
+    document.querySelectorAll('.win-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        frameWindowMs = Number(btn.dataset.win);
+        document.getElementById('slider-window').value = frameWindowMs;
+        updateWindowPresets();
+        drawFrameWindowCanvas();
+      });
+    });
+
+    // ========= 第二章：流水线步骤切换 =========
+    const pipeDetails = [
+      {
+        title: '步骤 1 深度解读：为什么每个点都必须带时间戳？',
+        body: '机械旋转或棱镜非重复扫描式激光雷达在 100 毫秒内会陆续发射数万个点。给每个点打上微秒级时间戳（或相对于帧首的时间偏移），是后续逐点查表补偿运动畸变的唯一时间凭证。',
+        tag: '输出：距离 + 角度 + 逐点时间戳'
+      },
+      {
+        title: '步骤 2 深度解读：视觉惯性里程计如何撑起高频轨迹？',
+        body: '单独看相机帧率只有每秒 30 帧，但与每秒 200 至 1000 次的惯性测量单元融合后，惯性预积分可以把位姿频率拉升到毫秒级，在 100 毫秒短时间窗口内既丝滑又几乎无漂移。',
+        tag: '输出：高频连续 6 自由度轨迹'
+      },
+      {
+        title: '步骤 3 深度解读：帧内去畸变的物理意义',
+        body: '把一帧跨度 100 毫秒内陆续采到的点，分别减去各自时刻相对帧尾的平移与旋转运动增量，消除边走边扫造成的斜墙、双影与立柱拉伸，还原真实几何形状。',
+        tag: '输出：无畸变单帧局部点云'
+      },
+      {
+        title: '步骤 4 深度解读：为什么还要做全局点云配准？',
+        body: '视觉惯性里程计走久了难免累积误差；把去畸变后的高质量点云与已有全局地图做点到面/点到线匹配，不仅能把新点精准写入地图，还能反向校正视觉惯导的漂移。',
+        tag: '输出：高精度全局三维地图'
+      }
+    ];
+
+    document.querySelectorAll('.pipe-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.pipe);
+        document.querySelectorAll('.pipe-btn').forEach(b => {
+          b.classList.toggle('active', Number(b.dataset.pipe) === idx);
+        });
+        document.getElementById('pipe-detail-title').textContent = pipeDetails[idx].title;
+        document.getElementById('pipe-detail-body').textContent = pipeDetails[idx].body;
+        document.getElementById('pipe-detail-tag').textContent = pipeDetails[idx].tag;
+      });
+    });
+
+    // ========= 第三章：实时物理运动畸变与逐点补偿模拟器 =========
+    const simState = {
+      mode: 'compare',
+      speed: 2.0,
+      omegaDeg: 45,
+      showDynamic: false,
+      playing: true,
+      progressMs: 100
+    };
+
+    function getRobotPose(tSec) {
+      const x0 = 2.35, y0 = 0.15, th0 = 0;
+      const v = simState.speed;
+      const w = (simState.omegaDeg * Math.PI) / 180;
+      if (Math.abs(w) < 1e-4) {
+        return { x: x0 + v * tSec * Math.cos(th0), y: y0 + v * tSec * Math.sin(th0), th: th0 };
+      }
+      const R = v / w;
+      const th = th0 + w * tSec;
+      return {
+        x: x0 + R * (Math.sin(th) - Math.sin(th0)),
+        y: y0 - R * (Math.cos(th) - Math.cos(th0)),
+        th: th
+      };
+    }
+
+    function getPedestrian(tSec) {
+      return { cx: 3.35, cy: -1.15 + 3.4 * tSec, r: 0.22 };
+    }
+
+    function drawSimCanvas() {
+      const canvas = document.getElementById('simCanvas');
+      const setup = setupCanvas(canvas);
+      if (!setup) return;
+      const { ctx, w, h } = setup;
+      const c = getThemeColors();
+
+      ctx.clearRect(0, 0, w, h);
+
+      const padX = 28, padY = 26;
+      const scale = Math.min((w - padX * 2) / 6.2, (h - padY * 2) / 4.4);
+      const offsetX = (w - 6.4 * scale) / 2;
+      const offsetY = h / 2;
+      const toPx = (wx, wy) => ({ x: offsetX + wx * scale, y: offsetY + wy * scale });
+
+      ctx.strokeStyle = c.grid;
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx <= 6.5; gx += 0.5) {
+        const p1 = toPx(gx, -2.3), p2 = toPx(gx, 2.3);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+      for (let gy = -2.0; gy <= 2.0; gy += 0.5) {
+        const p1 = toPx(0, gy), p2 = toPx(6.4, gy);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.strokeStyle = c.muted;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      roomWalls.forEach(wall => {
+        const a = toPx(wall.x1, wall.y1);
+        const b = toPx(wall.x2, wall.y2);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      });
+      const pilCenter = toPx(roomPillar.cx, roomPillar.cy);
+      ctx.beginPath(); ctx.arc(pilCenter.x, pilCenter.y, roomPillar.r * scale, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = c.muted;
+      ctx.font = '11px sans-serif';
+      const pLbl = toPx(roomPillar.cx - 0.25, roomPillar.cy + 0.56);
+      ctx.fillText('静态立柱', pLbl.x, pLbl.y);
+      const wLbl = toPx(4.18, -1.3);
+      ctx.fillText('直角隔断墙', wLbl.x, wLbl.y);
+
+      const T = 0.1;
+      const curT = (simState.progressMs / 100) * T;
+      const poseEnd = getRobotPose(curT);
+
+      if (simState.showDynamic) {
+        const ped0 = getPedestrian(0);
+        const pedCur = getPedestrian(curT);
+        const p0 = toPx(ped0.cx, ped0.cy);
+        const p1 = toPx(pedCur.cx, pedCur.cy);
+        ctx.save();
+        ctx.strokeStyle = c.chart4;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(147, 51, 234, 0.16)';
+        ctx.beginPath(); ctx.arc(p1.x, p1.y, pedCur.r * scale, 0, Math.PI * 2); ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = c.chart4;
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText('走动行人', p1.x + 14, p1.y + 4);
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.strokeStyle = c.primary;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      for (let k = 0; k <= 24; k++) {
+        const pk = getRobotPose((k / 24) * curT);
+        const px = toPx(pk.x, pk.y);
+        if (k === 0) ctx.moveTo(px.x, px.y);
+        else ctx.lineTo(px.x, px.y);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      const pStart = getRobotPose(0);
+      const pStartPx = toPx(pStart.x, pStart.y);
+      ctx.fillStyle = 'rgba(23, 96, 79, 0.28)';
+      ctx.beginPath(); ctx.arc(pStartPx.x, pStartPx.y, 6, 0, Math.PI * 2); ctx.fill();
+
+      const totalRays = 240;
+      const activeRays = Math.max(1, Math.floor((simState.progressMs / 100) * totalRays));
+      let maxStaticErrM = 0;
+      const points = [];
+
+      for (let i = 0; i < activeRays; i++) {
+        const frac = i / (totalRays - 1);
+        const ti = frac * T;
+        const alpha = -Math.PI + frac * Math.PI * 4;
+        const poseI = getRobotPose(ti);
+        const worldAngle = poseI.th + alpha;
+        const dx = Math.cos(worldAngle);
+        const dy = Math.sin(worldAngle);
+
+        let minDist = 12;
+        let hitDynamic = false;
+
+        for (const wall of roomWalls) {
+          const d = raySegmentIntersect(poseI.x, poseI.y, dx, dy, wall.x1, wall.y1, wall.x2, wall.y2);
+          if (d !== null && d < minDist) { minDist = d; hitDynamic = false; }
+        }
+        const dp = rayCircleIntersect(poseI.x, poseI.y, dx, dy, roomPillar.cx, roomPillar.cy, roomPillar.r);
+        if (dp !== null && dp < minDist) { minDist = dp; hitDynamic = false; }
+        if (simState.showDynamic) {
+          const pedI = getPedestrian(ti);
+          const dped = rayCircleIntersect(poseI.x, poseI.y, dx, dy, pedI.cx, pedI.cy, pedI.r);
+          if (dped !== null && dped < minDist) { minDist = dped; hitDynamic = true; }
+        }
+
+        if (minDist < 11) {
+          const localX = minDist * Math.cos(alpha);
+          const localY = minDist * Math.sin(alpha);
+          const compX = poseI.x + localX * Math.cos(poseI.th) - localY * Math.sin(poseI.th);
+          const compY = poseI.y + localX * Math.sin(poseI.th) + localY * Math.cos(poseI.th);
+          const rawX = poseEnd.x + localX * Math.cos(poseEnd.th) - localY * Math.sin(poseEnd.th);
+          const rawY = poseEnd.y + localX * Math.sin(poseEnd.th) + localY * Math.cos(poseEnd.th);
+          const errM = Math.hypot(rawX - compX, rawY - compY);
+          if (!hitDynamic && errM > maxStaticErrM) maxStaticErrM = errM;
+          points.push({ i, ti, poseI, compX, compY, rawX, rawY, hitDynamic });
+        }
+      }
+
+      if (points.length > 0) {
+        const last = points[points.length - 1];
+        const rp = toPx(last.poseI.x, last.poseI.y);
+        const hp = toPx(last.compX, last.compY);
+        ctx.save();
+        ctx.strokeStyle = c.warning;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.moveTo(rp.x, rp.y); ctx.lineTo(hp.x, hp.y); ctx.stroke();
+        ctx.restore();
+      }
+
+      points.forEach((pt, idx) => {
+        const cp = toPx(pt.compX, pt.compY);
+        const rp = toPx(pt.rawX, pt.rawY);
+
+        if (simState.mode === 'compare' && idx % 10 === 0 && !pt.hitDynamic) {
+          ctx.strokeStyle = 'rgba(217, 119, 6, 0.45)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(rp.x, rp.y); ctx.lineTo(cp.x, cp.y); ctx.stroke();
+        }
+        if (simState.mode === 'compare' || simState.mode === 'raw') {
+          ctx.fillStyle = pt.hitDynamic ? 'rgba(220, 38, 38, 0.55)' : (simState.mode === 'compare' ? 'rgba(220, 38, 38, 0.72)' : c.error);
+          ctx.beginPath(); ctx.arc(rp.x, rp.y, simState.mode === 'raw' ? 3.2 : 2.6, 0, Math.PI * 2); ctx.fill();
+        }
+        if (simState.mode === 'compare' || simState.mode === 'comp') {
+          ctx.fillStyle = pt.hitDynamic ? c.chart4 : c.success;
+          ctx.beginPath(); ctx.arc(cp.x, cp.y, pt.hitDynamic ? 3.5 : 3.0, 0, Math.PI * 2); ctx.fill();
+        }
+      });
+
+      const botPx = toPx(poseEnd.x, poseEnd.y);
+      ctx.save();
+      ctx.translate(botPx.x, botPx.y);
+      ctx.rotate(poseEnd.th);
+      ctx.fillStyle = c.primary;
+      ctx.strokeStyle = c.fg;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      traceRoundRect(ctx, -13, -9, 26, 18, 5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c.warning;
+      ctx.beginPath(); ctx.moveTo(13, 0); ctx.lineTo(5, -5); ctx.lineTo(5, 5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = c.bg;
+      ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      const labelText = simState.mode === 'compare'
+        ? '当前视角：叠加对比（红=未补偿重影歪墙，绿=逐点补偿重合）'
+        : simState.mode === 'raw'
+        ? '当前视角：关闭补偿（墙面与立柱因运动拉斜并出现重影）'
+        : '当前视角：开启逐点位姿补偿（静态环境两圈点云严丝合缝）';
+      ctx.font = 'bold 12px sans-serif';
+      const tw = ctx.measureText(labelText).width;
+      ctx.fillStyle = c.card;
+      ctx.strokeStyle = c.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      traceRoundRect(ctx, 12, 10, Math.min(w - 24, tw + 20), 26, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c.fg;
+      ctx.fillText(labelText, 22, 27);
+      ctx.restore();
+
+      const dispMm = Math.round(simState.speed * 100);
+      const rotDeg = Math.abs(simState.omegaDeg * 0.1).toFixed(1);
+      const errMm = Math.round(maxStaticErrM * 1000);
+      document.getElementById('metric-disp').textContent = `${dispMm} 毫米`;
+      document.getElementById('metric-rot').textContent = `${rotDeg} 度`;
+      document.getElementById('metric-err').textContent = errMm > 0 ? `约 ${errMm} 毫米` : '0 毫米（静止）';
+    }
+
+    function updateModeButtons() {
+      const map = { compare: 'mode-compare', raw: 'mode-raw', comp: 'mode-comp' };
+      Object.entries(map).forEach(([key, id]) => {
+        document.getElementById(id).classList.toggle('active', simState.mode === key);
+      });
+    }
+    document.getElementById('mode-compare').addEventListener('click', () => { simState.mode = 'compare'; updateModeButtons(); drawSimCanvas(); });
+    document.getElementById('mode-raw').addEventListener('click', () => { simState.mode = 'raw'; updateModeButtons(); drawSimCanvas(); });
+    document.getElementById('mode-comp').addEventListener('click', () => { simState.mode = 'comp'; updateModeButtons(); drawSimCanvas(); });
+
+    document.getElementById('slider-speed').addEventListener('input', (e) => {
+      simState.speed = parseFloat(e.target.value);
+      document.getElementById('val-speed').textContent = `${simState.speed.toFixed(1)} 米/秒`;
+      drawSimCanvas();
+    });
+    document.getElementById('slider-omega').addEventListener('input', (e) => {
+      simState.omegaDeg = parseFloat(e.target.value);
+      document.getElementById('val-omega').textContent = `${simState.omegaDeg} 度/秒`;
+      drawSimCanvas();
+    });
+    document.getElementById('slider-time').addEventListener('input', (e) => {
+      simState.playing = false;
+      document.getElementById('btn-play').textContent = '继续自动扫描';
+      simState.progressMs = parseFloat(e.target.value);
+      document.getElementById('val-time').textContent = `${simState.progressMs.toFixed(1)} 毫秒`;
+      drawSimCanvas();
+    });
+    document.getElementById('toggle-dynamic').addEventListener('change', (e) => {
+      simState.showDynamic = e.target.checked;
+      document.getElementById('dynamic-alert').classList.toggle('hidden', !simState.showDynamic);
+      drawSimCanvas();
+    });
+    document.getElementById('btn-play').addEventListener('click', () => {
+      simState.playing = !simState.playing;
+      document.getElementById('btn-play').textContent = simState.playing ? '暂停扫描' : '继续自动扫描';
+    });
+
+    let lastTs = performance.now();
+    let holdCounter = 0;
+    function tickSim(now) {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      if (simState.playing) {
+        if (simState.progressMs >= 100) {
+          holdCounter += dt;
+          if (holdCounter > 1.2) { holdCounter = 0; simState.progressMs = 2; }
+        } else {
+          simState.progressMs = Math.min(100, simState.progressMs + dt * 38);
+          document.getElementById('slider-time').value = Math.round(simState.progressMs);
+          document.getElementById('val-time').textContent = `${simState.progressMs.toFixed(1)} 毫秒`;
+        }
+        drawSimCanvas();
+      }
+      requestAnimationFrame(tickSim);
+    }
+
+    // ========= 第四章：逐点时间插值画布 =========
+    let interpRatio = 0.64;
+    function drawInterpCanvas() {
+      const canvas = document.getElementById('interpCanvas');
+      const setup = setupCanvas(canvas);
+      if (!setup) return;
+      const { ctx, w, h } = setup;
+      const c = getThemeColors();
+
+      ctx.clearRect(0, 0, w, h);
+
+      const axLeft = 46, axRight = w - 46, axY = 34;
+      ctx.strokeStyle = c.border;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(axLeft, axY); ctx.lineTo(axRight, axY); ctx.stroke();
+
+      const curX = axLeft + (axRight - axLeft) * interpRatio;
+      ctx.strokeStyle = c.primary;
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(axLeft, axY); ctx.lineTo(curX, axY); ctx.stroke();
+
+      [
+        { x: axLeft, label: '惯导节点 A (40.0毫秒)' },
+        { x: axRight, label: '惯导节点 B (45.0毫秒)' }
+      ].forEach((n, idx) => {
+        ctx.fillStyle = c.chart2;
+        ctx.beginPath(); ctx.arc(n.x, axY, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = c.fg;
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = idx === 0 ? 'left' : 'right';
+        ctx.fillText(n.label, n.x + (idx === 0 ? -12 : 12), axY - 13);
+      });
+      ctx.textAlign = 'left';
+
+      ctx.fillStyle = c.warning;
+      ctx.beginPath(); ctx.arc(curX, axY, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = c.bg;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const midX = w / 2;
+      ctx.strokeStyle = c.border;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(midX, 62); ctx.lineTo(midX, h - 12); ctx.stroke();
+      ctx.setLineDash([]);
+
+      const p1 = { x: 42, y: h - 38 };
+      const p2 = { x: midX - 36, y: 86 };
+      const px = p1.x + (p2.x - p1.x) * interpRatio;
+      const py = p1.y + (p2.y - p1.y) * interpRatio;
+
+      ctx.fillStyle = c.muted;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('1. 平移：按比例线性插值', 18, 72);
+
+      ctx.strokeStyle = c.chart1;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = c.chart2;
+      ctx.beginPath(); ctx.arc(p1.x, p1.y, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(p2.x, p2.y, 5, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = c.warning;
+      ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2); ctx.fill();
+
+      ctx.fillStyle = c.muted;
+      ctx.font = '10px sans-serif';
+      ctx.fillText('位置A', p1.x - 14, p1.y + 18);
+      ctx.fillText('位置B', p2.x - 10, p2.y - 10);
+      ctx.fillStyle = c.fg;
+      ctx.font = 'bold 10.5px sans-serif';
+      ctx.fillText('插值位置(t)', px + 9, py + 4);
+
+      const cx = midX + (w - midX) / 2;
+      const cy = h - 36;
+      const rad = Math.min(68, (w - midX) * 0.36);
+      const ang1 = -Math.PI * 0.85;
+      const ang2 = -Math.PI * 0.15;
+      const angCur = ang1 + (ang2 - ang1) * interpRatio;
+
+      ctx.fillStyle = c.muted;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('2. 旋转：沿圆弧匀速球面插值', midX + 16, 72);
+
+      ctx.strokeStyle = c.chart3;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath(); ctx.arc(cx, cy, rad, ang1, ang2); ctx.stroke();
+      ctx.setLineDash([]);
+
+      [ang1, ang2].forEach((a, idx) => {
+        ctx.strokeStyle = c.chart2;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); ctx.stroke();
+        ctx.fillStyle = c.muted;
+        ctx.font = '10px sans-serif';
+        ctx.fillText(idx === 0 ? '姿态A' : '姿态B', cx + Math.cos(a) * (rad + 14) - 12, cy + Math.sin(a) * (rad + 14) + 4);
+      });
+
+      ctx.strokeStyle = c.warning;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(angCur) * rad, cy + Math.sin(angCur) * rad); ctx.stroke();
+      ctx.fillStyle = c.warning;
+      ctx.beginPath(); ctx.arc(cx + Math.cos(angCur) * rad, cy + Math.sin(angCur) * rad, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = c.fg;
+      ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.fill();
+
+      const tMs = (40 + 5 * interpRatio).toFixed(1);
+      const pct = Math.round(interpRatio * 100);
+      const posX = (1.0 + 1.0 * interpRatio).toFixed(2);
+      const posY = (0.0 + 0.5 * interpRatio).toFixed(2);
+      const deg = (45 * interpRatio).toFixed(1);
+      document.getElementById('interp-time-label').textContent = `${tMs} 毫秒（比例 ${pct}%）`;
+      document.getElementById('interp-pos').textContent = `横坐标 ${posX} 米，纵坐标 ${posY} 米`;
+      document.getElementById('interp-ang').textContent = `航向角 ${deg} 度`;
+    }
+
+    document.getElementById('slider-interp').addEventListener('input', (e) => {
+      interpRatio = parseFloat(e.target.value) / 100;
+      drawInterpCanvas();
+    });
+
+    document.getElementById('math-tab-1').addEventListener('click', () => {
+      document.getElementById('math-panel-1').classList.remove('hidden');
+      document.getElementById('math-panel-2').classList.add('hidden');
+      document.getElementById('math-tab-1').classList.add('active');
+      document.getElementById('math-tab-2').classList.remove('active');
+    });
+    document.getElementById('math-tab-2').addEventListener('click', () => {
+      document.getElementById('math-panel-2').classList.remove('hidden');
+      document.getElementById('math-panel-1').classList.add('hidden');
+      document.getElementById('math-tab-2').classList.add('active');
+      document.getElementById('math-tab-1').classList.remove('active');
+    });
+
+    function redrawAll() {
+      drawStageCanvas();
+      drawFrameWindowCanvas();
+      drawSimCanvas();
+      drawInterpCanvas();
+    }
+
+    window.addEventListener('resize', redrawAll);
+    window.addEventListener('DOMContentLoaded', () => {
+      updateThemeBtnLabel();
+      redrawAll();
+      requestAnimationFrame(tickSim);
+    });
+    setTimeout(() => { updateThemeBtnLabel(); redrawAll(); }, 60);
+  </script>
+</body>
+</html>

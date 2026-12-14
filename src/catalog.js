@@ -9,7 +9,12 @@ export const courses = [
   {
     name: 'SLAM',
     chapters: [
-      { key: 'slam-overview', file: 'index.html', name: '概述' },
+      {
+        name: '原理学习',
+        children: [
+          { key: 'slam-vio-lidar-pointcloud', file: 'index.html', name: '点云生成与位姿补偿原理' },
+        ],
+      },
       {
         name: '多楼层导航建图设计',
         children: [
